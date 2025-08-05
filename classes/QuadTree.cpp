@@ -106,10 +106,16 @@ void QuadTree::renderQuads(const Camera2D &camera) {
 		this->ne->renderQuads(camera);
 		this->sw->renderQuads(camera);
 		this->se->renderQuads(camera);
+		if (this->level < 2)
+			DrawCircleV(this->massCenter, 8, RED);
+		else if (this->level < 4)
+			DrawCircleV(this->massCenter, 6, ORANGE);
+		else
+			DrawCircleV(this->massCenter, 4, YELLOW);
 		return;
 	}
 	const float lineThickness = 1.0f;
-	DrawRectangleLinesEx(this->quad, lineThickness, RED);
+	DrawRectangleLinesEx(this->quad, lineThickness, RAYWHITE);
 	DrawCircleV(this->massCenter, 2, GREEN);
 }
 
