@@ -74,6 +74,7 @@ void QuadTree::insert(Particle *p) {
 	this->ne->insert(p);
 	this->sw->insert(p);
 	this->se->insert(p);
+	this->count++;
 }
 
 void QuadTree::clear(void) {
