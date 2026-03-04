@@ -28,7 +28,7 @@ class Particle {
 	~Particle();
 	void update(void);
 	void render(void) const;
-	void renderAt(const Camera2D &c) const;
+	void renderAt(const Camera2D &c, const Vector2 &windowSize) const;
 	void intersect(const Particle &other) const;
 	void attract(Particle &other, const double_t &G);
 	void attract(const Vector2 &v, const double_t &m, const double_t &G);

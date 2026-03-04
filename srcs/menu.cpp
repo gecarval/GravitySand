@@ -1,9 +1,10 @@
 #include "../includes/Game.hpp"
 
 static void gravitySettings(Game &game) {
-	static bool		   gravitySwitch = false;
-	static float	   currGravity = game.gravity.getGravity();
-	static const float MAX_G = 10000.0f;
+	static bool			gravitySwitch = false;
+	static float		currGravity = game.gravity.getGravity();
+	static const float	MAX_G = 10000.0f;
+	static const ImVec4 TextColor = (ImVec4){0, 128, 128, 255};
 	ImGui::Text("Engine Settings");
 	ImGui::Checkbox("Gravity", &gravitySwitch);
 	if (ImGui::IsItemHovered())
@@ -13,11 +14,11 @@ static void gravitySettings(Game &game) {
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("Draws Spatial partition quads.");
 	ImGui::Separator();
-	ImGui::TextColored({0, 128, 128, 255}, "Gravity Value");
+	ImGui::TextColored(TextColor, "Gravity Value");
 	ImGui::SliderFloat("G", &currGravity, -MAX_G, MAX_G);
 	ImGui::Separator();
 	ImGui::Text("Funny Button");
-	if (ImGui::Button("click") == true) std::cout << "LMAO!" << std::endl;
+	if (ImGui::Button("click")) std::cout << "LMAO!" << std::endl;
 	game.gravity.setGravity(currGravity * gravitySwitch);
 }
 
