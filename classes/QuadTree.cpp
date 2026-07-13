@@ -1,17 +1,17 @@
 #include "./QuadTree.hpp"
 
 QuadTree::QuadTree()
-	: quad(Rectangle()), totalMass(0), massCenter(Vector2()), min(Vector2()),
-	  max(Vector2()), sector(PARENT), level(0), count(0), divided(false),
-	  parent(nullptr), nw(nullptr), ne(nullptr), sw(nullptr), se(nullptr) {
+	: parent(nullptr), nw(nullptr), ne(nullptr), sw(nullptr), se(nullptr),
+	  quad(Rectangle()), massCenter(Vector2()), min(Vector2()), max(Vector2()),
+	  totalMass(0), level(0), count(0), sector(PARENT), divided(false) {
 	for (size_t i = 0; i < MAX_CAPACITY; i++) this->p[i] = nullptr;
 }
 
 QuadTree::QuadTree(QuadTree *parent, const Rectangle &quad, const size_t &lvl,
 				   const uint8_t &sector)
-	: quad(quad), totalMass(0), massCenter(Vector2()), sector(sector),
-	  level(lvl), count(0), divided(false), parent(parent), nw(nullptr),
-	  ne(nullptr), sw(nullptr), se(nullptr) {
+	: parent(parent), nw(nullptr), ne(nullptr), sw(nullptr), se(nullptr),
+	  quad(quad), massCenter(Vector2()), min(Vector2()), max(Vector2()),
+	  totalMass(0), level(lvl), count(0), sector(sector), divided(false) {
 	for (size_t i = 0; i < MAX_CAPACITY; i++) this->p[i] = nullptr;
 }
 
@@ -22,7 +22,7 @@ void QuadTree::build(std::deque<Particle> &p) {
 	const Vector2 pos = (Vector2){this->min.x, this->min.y};
 	const float	  width = std::abs(this->max.x) + std::abs(this->min.x);
 	const float	  height = std::abs(this->max.y) + std::abs(this->min.y);
-	this->quad = (Rectangle){pos.x, pos.y, width, height};
+	this->quad = (Rectangle){pos.x, pos.y, width + 1, height + 1};
 	for (std::deque<Particle>::iterator p1 = p.begin(); p1 != p.cend(); p1++) {
 		this->insert(&(*p1));
 	}

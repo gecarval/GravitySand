@@ -6,7 +6,7 @@
 #include <deque>
 #include <sys/types.h>
 
-static const size_t MAX_CAPACITY = 4;
+static const size_t MAX_CAPACITY = 6;
 
 enum QUADSECTOR {
 	PARENT = (1 << 0),
@@ -18,23 +18,24 @@ enum QUADSECTOR {
 
 class QuadTree {
   private:
-	Particle *p[MAX_CAPACITY];
-	Rectangle quad;
-	double_t  totalMass;
-	Vector2	  massCenter;
-	Vector2	  min;
-	Vector2	  max;
-	uint8_t	  sector;
-	size_t	  level;
-	size_t	  count;
-	bool	  divided;
 	QuadTree *parent;
 	QuadTree *nw;
 	QuadTree *ne;
 	QuadTree *sw;
 	QuadTree *se;
-	void	  calcCenterOfMass(void);
-	void	  subDivide(void);
+	Particle *p[MAX_CAPACITY];
+	Rectangle quad;
+	Vector2	  massCenter;
+	Vector2	  min;
+	Vector2	  max;
+	double_t  totalMass;
+	size_t	  level;
+	size_t	  count;
+	uint8_t	  sector;
+	bool	  divided;
+
+	void calcCenterOfMass(void);
+	void subDivide(void);
 
   public:
 	QuadTree();

@@ -23,7 +23,7 @@ static const Color	 backGroundColor = (Color){0, 0, 24, 255};
 static const Color	 screenColorTint = WHITE;
 
 // Simulation Settings
-static const int   initialParticleAmount = 5000;
+static const int   initialParticleAmount = 30000;
 static const float defaultGravityValue = 30.0f;
 
 void initParticles(Game &game) {
@@ -69,7 +69,9 @@ void renderGame(Game &game) {
 	DrawTexture(game.screen.texture, axisCenter.x, axisCenter.y,
 				screenColorTint);
 	BeginMode2D(game.camera);
-	if (game.drawQuads) game.quadTree.renderQuads(game.camera);
+	if (game.drawQuads) {
+		game.quadTree.renderQuads(game.camera);
+	}
 	EndMode2D();
 	DrawFPS(drawFpsPos.x, drawFpsPos.y);
 }
@@ -97,7 +99,9 @@ void endEngine(Game &game) {
 int main(void) {
 	Game game;
 	initEngine(game);
-	while (!WindowShouldClose()) updateEngine(game);
+	while (!WindowShouldClose()) {
+		updateEngine(game);
+	}
 	endEngine(game);
 	return (0);
 }
