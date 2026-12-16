@@ -4,28 +4,28 @@
 #include <deque>
 
 // Window Settings
-constexpr char windowTitle[] = "Gravity Sand";
-constexpr int windowWidth = 1200;
-constexpr int windowHeight = 800;
-constexpr int frameLimit = 120;
+constexpr char			  windowTitle[] = "Gravity Sand";
+constexpr int			  windowWidth = 1200;
+constexpr int			  windowHeight = 800;
+constexpr int			  frameLimit = 120;
 constexpr raylib::Vector2 drawFpsPos = raylib::Vector2(10.0f, 10.0f);
 
 // Game Camera2D Settings
-constexpr float posX = windowWidth / 2.0f;
-constexpr float posY = windowHeight / 2.0f;
+constexpr float			  posX = windowWidth / 2.0f;
+constexpr float			  posY = windowHeight / 2.0f;
 constexpr raylib::Vector2 screenMiddle = raylib::Vector2(posX, posY);
 constexpr raylib::Vector2 target = screenMiddle;
 constexpr raylib::Vector2 offset = screenMiddle;
-constexpr float rotation = 0.0f;
-constexpr float zoom = 1.0f;
+constexpr float			  rotation = 0.0f;
+constexpr float			  zoom = 1.0f;
 
 // Render Texture Settings
 constexpr raylib::Vector2 axisCenter = raylib::Vector2(0.0f, 0.0f);
-constexpr raylib::Color backGroundColor = raylib::Color(0, 0, 24, 255);
-constexpr raylib::Color screenColorTint = WHITE;
+constexpr raylib::Color	  backGroundColor = raylib::Color(0, 0, 24, 255);
+constexpr raylib::Color	  screenColorTint = WHITE;
 
 // Simulation Settings
-constexpr int initialParticleAmount = 30000;
+constexpr int	initialParticleAmount = 30000;
 constexpr float defaultGravityValue = 30.0f;
 
 void initParticles(Game &game) {

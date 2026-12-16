@@ -1,6 +1,6 @@
 #include "Checkbox.hpp"
 
-Checkbox::Checkbox(const std::string &label,
+Checkbox::Checkbox(const std::string			   &label,
 				   const std::function<bool()>	   &getValue,
 				   const std::function<void(bool)> &setValue,
 				   raylib::Vector2					size)

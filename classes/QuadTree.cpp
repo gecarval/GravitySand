@@ -2,16 +2,18 @@
 
 QuadTree::QuadTree()
 	: parent(nullptr), nw(nullptr), ne(nullptr), sw(nullptr), se(nullptr),
-	  quad(raylib::Rectangle()), massCenter(raylib::Vector2()), min(raylib::Vector2()), max(raylib::Vector2()),
-	  totalMass(0), level(0), count(0), sector(PARENT), divided(false) {
+	  quad(raylib::Rectangle()), massCenter(raylib::Vector2()),
+	  min(raylib::Vector2()), max(raylib::Vector2()), totalMass(0), level(0),
+	  count(0), sector(PARENT), divided(false) {
 	for (size_t i = 0; i < MAX_CAPACITY; i++) this->p[i] = nullptr;
 }
 
-QuadTree::QuadTree(QuadTree *parent, const raylib::Rectangle &quad, const size_t &lvl,
-				   const uint8_t &sector)
+QuadTree::QuadTree(QuadTree *parent, const raylib::Rectangle &quad,
+				   const size_t &lvl, const uint8_t &sector)
 	: parent(parent), nw(nullptr), ne(nullptr), sw(nullptr), se(nullptr),
-	  quad(quad), massCenter(raylib::Vector2()), min(raylib::Vector2()), max(raylib::Vector2()),
-	  totalMass(0), level(lvl), count(0), sector(sector), divided(false) {
+	  quad(quad), massCenter(raylib::Vector2()), min(raylib::Vector2()),
+	  max(raylib::Vector2()), totalMass(0), level(lvl), count(0),
+	  sector(sector), divided(false) {
 	for (size_t i = 0; i < MAX_CAPACITY; i++) this->p[i] = nullptr;
 }
 
@@ -20,19 +22,19 @@ QuadTree::~QuadTree() {
 
 void QuadTree::build(std::deque<Particle> &p) {
 	const raylib::Vector2 pos = raylib::Vector2(this->min.x, this->min.y);
-	const float	  width = std::abs(this->max.x) + std::abs(this->min.x);
-	const float	  height = std::abs(this->max.y) + std::abs(this->min.y);
+	const float			  width = std::abs(this->max.x) + std::abs(this->min.x);
+	const float height = std::abs(this->max.y) + std::abs(this->min.y);
 	this->quad = raylib::Rectangle(pos.x, pos.y, width + 1, height + 1);
 	for (Particle &particle : p) this->insert(&particle);
 	this->calcCenterOfMass();
 }
 
 void QuadTree::subDivide(void) {
-	raylib::Rectangle	r;
-	const float cx = this->quad.x;
-	const float cy = this->quad.y;
-	const float wd = this->quad.width / 2.0f;
-	const float hg = this->quad.height / 2.0f;
+	raylib::Rectangle r;
+	const float		  cx = this->quad.x;
+	const float		  cy = this->quad.y;
+	const float		  wd = this->quad.width / 2.0f;
+	const float		  hg = this->quad.height / 2.0f;
 	this->isDivided(true);
 	r = raylib::Rectangle(cx, cy, wd, hg);
 	this->nw = new QuadTree(this, r, this->level + 1, NORTH_WEST);

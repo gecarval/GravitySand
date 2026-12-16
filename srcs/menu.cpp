@@ -4,8 +4,8 @@
 #include "Slider.hpp"
 
 constexpr raylib::Vector2 menuPosition(10.0f, 40.0f);
-constexpr float MAX_G = 10000.0f;
-constexpr float gravityStep = 1.0f;
+constexpr float			  MAX_G = 10000.0f;
+constexpr float			  gravityStep = 1.0f;
 
 // Gravity is only applied while the switch is on; the slider value is kept
 // so turning it back on restores it.
@@ -14,7 +14,8 @@ static void applyGravity(Game &game) {
 }
 
 void initMenu(Game &game) {
-	game.menu = std::make_unique<FlexBox>("Gravity Sand Settings", menuPosition);
+	game.menu =
+		std::make_unique<FlexBox>("Gravity Sand Settings", menuPosition);
 	FlexBox &menu = *game.menu;
 	menu.add<Checkbox>(
 		"Gravity", [&game] { return game.gravityOn; },
@@ -32,8 +33,7 @@ void initMenu(Game &game) {
 			game.gravityValue = value;
 			applyGravity(game);
 		});
-	menu.add<Button>("Funny button",
-					 [] { std::cout << "LMAO!" << std::endl; });
+	menu.add<Button>("Funny button", [] { std::cout << "LMAO!" << std::endl; });
 	applyGravity(game);
 }
 

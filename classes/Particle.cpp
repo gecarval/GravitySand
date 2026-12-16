@@ -9,8 +9,9 @@ Particle::Particle()
 }
 
 Particle::Particle(const int &new_type)
-	: color(PART_COLORS[new_type]), pos(raylib::Vector2()), vel(raylib::Vector2()),
-	  acel(raylib::Vector2()), mass(PART_MASS[new_type]), density(PART_DENSE[new_type]),
+	: color(PART_COLORS[new_type]), pos(raylib::Vector2()),
+	  vel(raylib::Vector2()), acel(raylib::Vector2()),
+	  mass(PART_MASS[new_type]), density(PART_DENSE[new_type]),
 	  fluidity(PART_FLUID[new_type]), temperature(PART_TEMP[new_type]),
 	  tempConductivity(PART_COND[new_type]),
 	  size(raylib::Rectangle(0, 0, PART_SIZE, PART_SIZE)) {
@@ -18,10 +19,10 @@ Particle::Particle(const int &new_type)
 }
 
 Particle::Particle(const int &new_type, const raylib::Vector2 &new_pos)
-	: color(PART_COLORS[new_type]), vel(raylib::Vector2()), acel(raylib::Vector2()),
-	  mass(PART_MASS[new_type]), density(PART_DENSE[new_type]),
-	  fluidity(PART_FLUID[new_type]), temperature(PART_TEMP[new_type]),
-	  tempConductivity(PART_COND[new_type]),
+	: color(PART_COLORS[new_type]), vel(raylib::Vector2()),
+	  acel(raylib::Vector2()), mass(PART_MASS[new_type]),
+	  density(PART_DENSE[new_type]), fluidity(PART_FLUID[new_type]),
+	  temperature(PART_TEMP[new_type]), tempConductivity(PART_COND[new_type]),
 	  size(raylib::Rectangle(new_pos.x, new_pos.y, PART_SIZE, PART_SIZE)) {
 	this->type = new_type;
 	this->pos = new_pos;
@@ -55,20 +56,22 @@ void Particle::render(void) const {
 }
 
 // Draw Relative to the camera2D target Vector2D
-void Particle::renderAt(const raylib::Camera2D &c, const raylib::Vector2 &windowSize) const {
-	const raylib::Rectangle camrec = raylib::Rectangle(0, 0, windowSize.x, windowSize.y);
-	const float		posX = (this->size.x - c.target.x) * c.zoom + c.offset.x;
-	const float		posY = (c.target.y - this->size.y) * c.zoom + c.offset.y;
-	const float		width = this->size.width * c.zoom;
-	const float		height = this->size.height * c.zoom;
+void Particle::renderAt(const raylib::Camera2D &c,
+						const raylib::Vector2  &windowSize) const {
+	const raylib::Rectangle camrec =
+		raylib::Rectangle(0, 0, windowSize.x, windowSize.y);
+	const float posX = (this->size.x - c.target.x) * c.zoom + c.offset.x;
+	const float posY = (c.target.y - this->size.y) * c.zoom + c.offset.y;
+	const float width = this->size.width * c.zoom;
+	const float height = this->size.height * c.zoom;
 	const raylib::Rectangle rec = raylib::Rectangle(posX, posY, width, height);
 	if (CheckCollisionRecs(rec, camrec)) DrawRectangleRec(rec, this->color);
 }
 
 void Particle::attract(Particle &other, const double_t &G) {
 	if (this != &other) {
-		raylib::Vector2	 direction = other.pos - this->pos;
-		double_t distance = Vector2Length(direction);
+		raylib::Vector2 direction = other.pos - this->pos;
+		double_t		distance = Vector2Length(direction);
 		if (distance > 1) {
 			direction = Vector2Normalize(direction);
 			double_t force = (this->mass * other.mass) / (distance * distance);
@@ -81,9 +84,10 @@ void Particle::attract(Particle &other, const double_t &G) {
 	}
 }
 
-void Particle::attract(const raylib::Vector2 &v, const double_t &m, const double_t &G) {
-	raylib::Vector2	 direction = v - this->pos;
-	double_t distance = Vector2Length(direction);
+void Particle::attract(const raylib::Vector2 &v, const double_t &m,
+					   const double_t &G) {
+	raylib::Vector2 direction = v - this->pos;
+	double_t		distance = Vector2Length(direction);
 	if (distance > 1) {
 		direction = Vector2Normalize(direction);
 		double_t force = (this->mass * m) / (distance * distance);

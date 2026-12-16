@@ -1,0 +1,11 @@
+-xc++
+-std=c++20
+-Wall
+-Wextra
+-Werror
+-Iclasses
+-Iclasses/core
+-Iclasses/game
+-Iclasses/ui
+-Iincludes
+-Iincludes/raylib

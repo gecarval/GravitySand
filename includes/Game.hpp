@@ -4,9 +4,9 @@
 // INCLUDES
 #include "../classes/Gravity.hpp"
 #include "Camera2D.hpp"
-#include "RenderTexture.hpp"
 #include "FlexBox.hpp"
 #include "Focus.hpp"
+#include "RenderTexture.hpp"
 #include <atomic>
 #include <iostream>
 #include <memory>
@@ -14,17 +14,18 @@
 #include <string>
 
 struct Game {
-	bool					drawQuads = false;
-	raylib::Camera2D		camera;
-	raylib::RenderTexture2D screen{::RenderTexture{}}; // zeroed: default ctor leaves id unset
-	std::deque<Particle>	particles;
-	QuadTree				quadTree;
-	Gravity					gravity;
-	bool					gravityOn = false;
-	float					gravityValue = 0.0f;
-	Focus					focus;
+	bool			 drawQuads = false;
+	raylib::Camera2D camera;
+	// Zeroed: raylib-cpp's default ctor leaves the id unset.
+	raylib::RenderTexture2D	 screen{::RenderTexture{}};
+	std::deque<Particle>	 particles;
+	QuadTree				 quadTree;
+	Gravity					 gravity;
+	bool					 gravityOn = false;
+	float					 gravityValue = 0.0f;
+	Focus					 focus;
 	std::unique_ptr<FlexBox> menu;
-	void					updateParticlesVectors(void) {
+	void					 updateParticlesVectors(void) {
 		for (Particle &p : this->particles) p.update();
 	};
 };
