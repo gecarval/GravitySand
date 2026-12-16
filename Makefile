@@ -15,6 +15,15 @@ SRC =	./includes/imgui/imgui_demo.cpp		\
 		./includes/imgui/imgui.cpp			\
 		./includes/imgui/imgui_draw.cpp		\
 		./includes/imgui/imgui_widgets.cpp	\
+		./classes/core/Object.cpp			\
+		./classes/ui/Focus.cpp				\
+		./classes/ui/UI.cpp					\
+		./classes/ui/Button.cpp				\
+		./classes/ui/Slider.cpp				\
+		./classes/ui/Dropdown.cpp			\
+		./classes/ui/FlexBox.cpp			\
+		./classes/ui/ContextMenu.cpp		\
+		./classes/ui/TabBar.cpp				\
 		./classes/Particle.cpp				\
 		./classes/QuadTree.cpp				\
 		./classes/Gravity.cpp				\
@@ -23,6 +32,8 @@ SRC =	./includes/imgui/imgui_demo.cpp		\
 		./srcs/main.cpp
 
 INCS = -I./classes/							\
+	   -I./classes/core/					\
+	   -I./classes/ui/						\
 	   -I./includes							\
 	   -I./includes/raylib/					\
 	   -I./includes/imgui/					\
@@ -33,7 +44,9 @@ LIBS = ./lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
 INCLUDES = ./includes/Game.hpp		\
 		   ./classes/Particle.hpp	\
 		   ./classes/Gravity.hpp	\
-		   ./classes/QuadTree.hpp
+		   ./classes/QuadTree.hpp	\
+		   $(wildcard ./classes/core/*.hpp)	\
+		   $(wildcard ./classes/ui/*.hpp)
 
 OBJS = $(SRC:.cpp=.o)
 RM = rm -f
