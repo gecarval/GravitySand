@@ -53,7 +53,8 @@ void QuadTree::subDivide(void) {
 
 void QuadTree::insert(Particle *p) {
 	if (!CheckCollisionPointRec(p->getPos(), this->quad)) return;
-	this->massCenter += p->getPos();
+	// Sum of position * mass; calcCenterOfMass() divides by totalMass.
+	this->massCenter += p->getPos() * p->getMass();
 	this->totalMass += p->getMass();
 	if (this->isDivided()) {
 		this->count++;
@@ -126,7 +127,7 @@ void QuadTree::calcCenterOfMass(void) {
 		this->sw->calcCenterOfMass();
 		this->se->calcCenterOfMass();
 	}
-	if (this->count != 0) this->massCenter /= this->count;
+	if (this->totalMass > 0.0) this->massCenter /= this->totalMass;
 }
 
 void QuadTree::setMax(const raylib::Vector2 &v) {
