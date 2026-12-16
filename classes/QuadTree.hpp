@@ -2,11 +2,11 @@
 #define QUADTREE_HPP
 
 #include "../classes/Particle.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <sys/types.h>
 
-static const size_t MAX_CAPACITY = 6;
+inline constexpr std::size_t MAX_CAPACITY = 6;
 
 enum QUADSECTOR {
 	PARENT = (1 << 0),
@@ -59,8 +59,8 @@ class QuadTree {
 	void			 isDivided(const bool &state);
 	const bool		&isDivided(void) const;
 	bool			 isEmpty(void) const;
-	void			 setSector(const u_int8_t &sector);
-	const u_int8_t	&getSector(void) const;
+	void			 setSector(const std::uint8_t &sector);
+	const std::uint8_t	&getSector(void) const;
 	void			 setChildren(QuadTree *node, const uint8_t &sector);
 	QuadTree		*getChildren(const uint8_t &sector) const;
 	void			 setParent(QuadTree *node);

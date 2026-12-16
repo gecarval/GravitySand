@@ -14,21 +14,18 @@
 #include <string>
 
 struct Game {
-	bool					drawQuads;
+	bool					drawQuads = false;
 	raylib::Camera2D		camera;
 	raylib::RenderTexture2D screen{::RenderTexture{}}; // zeroed: default ctor leaves id unset
 	std::deque<Particle>	particles;
 	QuadTree				quadTree;
 	Gravity					gravity;
-	bool					gravityOn;
-	float					gravityValue;
+	bool					gravityOn = false;
+	float					gravityValue = 0.0f;
 	Focus					focus;
 	std::unique_ptr<FlexBox> menu;
 	void					updateParticlesVectors(void) {
-		for (std::deque<Particle>::iterator p1 = this->particles.begin();
-			 p1 != this->particles.cend(); p1++) {
-			(*p1).update();
-		}
+		for (Particle &p : this->particles) p.update();
 	};
 };
 

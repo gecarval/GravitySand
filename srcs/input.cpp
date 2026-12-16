@@ -5,8 +5,8 @@ void engineInput(Game &game, bool mouseOverUI) {
 	const float			  walkSpeed = 20.0f / game.camera.zoom;
 	const raylib::Vector2 mousePan =
 		raylib::Vector2(GetMouseDelta()) / game.camera.zoom;
-	static const float minZoom = 0.1f;
-	static const float maxZoom = 3.0f;
+	constexpr float minZoom = 0.1f;
+	constexpr float maxZoom = 3.0f;
 
 	if (!mouseOverUI) {
 		if (IsMouseButtonDown(MOUSE_RIGHT_BUTTON)) {

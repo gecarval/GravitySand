@@ -23,9 +23,7 @@ void QuadTree::build(std::deque<Particle> &p) {
 	const float	  width = std::abs(this->max.x) + std::abs(this->min.x);
 	const float	  height = std::abs(this->max.y) + std::abs(this->min.y);
 	this->quad = raylib::Rectangle(pos.x, pos.y, width + 1, height + 1);
-	for (std::deque<Particle>::iterator p1 = p.begin(); p1 != p.cend(); p1++) {
-		this->insert(&(*p1));
-	}
+	for (Particle &particle : p) this->insert(&particle);
 	this->calcCenterOfMass();
 }
 
@@ -147,7 +145,7 @@ void QuadTree::setTotalMass(const double_t &m) {
 	this->totalMass = m;
 }
 
-void QuadTree::setSector(const u_int8_t &sector) {
+void QuadTree::setSector(const std::uint8_t &sector) {
 	this->sector = sector;
 }
 
@@ -171,7 +169,7 @@ const double_t &QuadTree::getTotalMass(void) const {
 	return (this->totalMass);
 }
 
-const u_int8_t &QuadTree::getSector(void) const {
+const std::uint8_t &QuadTree::getSector(void) const {
 	return (this->sector);
 }
 

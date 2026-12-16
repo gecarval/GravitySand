@@ -3,9 +3,9 @@
 #include "Checkbox.hpp"
 #include "Slider.hpp"
 
-static const raylib::Vector2 menuPosition = raylib::Vector2(10.0f, 40.0f);
-static const float			 MAX_G = 10000.0f;
-static const float			 gravityStep = 1.0f;
+constexpr raylib::Vector2 menuPosition(10.0f, 40.0f);
+constexpr float MAX_G = 10000.0f;
+constexpr float gravityStep = 1.0f;
 
 // Gravity is only applied while the switch is on; the slider value is kept
 // so turning it back on restores it.

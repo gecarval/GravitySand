@@ -5,8 +5,9 @@
 #include "Rectangle.hpp"
 #include "Vector2.hpp"
 #include <cmath>
+#include <iterator>
 
-static const int PART_SIZE = 2;
+inline constexpr int PART_SIZE = 2;
 
 class Particle {
   private:
@@ -66,40 +67,48 @@ enum ParticleType {
 	ParticleTypeLen,
 };
 
-static const Color PART_COLORS[] = {
-	[SAND_PT] = (Color){0xC2, 0xB2, 0x80, 0xFF},
-	[WATER_PT] = (Color){0xD4, 0xF1, 0xF9, 0xFF},
-	[LAVA_PT] = (Color){0xFF, 0x25, 0x00, 0xFF},
+inline constexpr Color PART_COLORS[] = {
+	Color{0xC2, 0xB2, 0x80, 0xFF}, // SAND_PT
+	Color{0xD4, 0xF1, 0xF9, 0xFF}, // WATER_PT
+	Color{0xFF, 0x25, 0x00, 0xFF}, // LAVA_PT
 };
 
-static const double_t PART_TEMP[] = {
-	[SAND_PT] = 0.0,
-	[WATER_PT] = 20.0,
-	[LAVA_PT] = 1000.0,
+inline constexpr double_t PART_TEMP[] = {
+	0.0, // SAND_PT
+	20.0, // WATER_PT
+	1000.0, // LAVA_PT
 };
 
-static const double_t PART_COND[] = {
-	[SAND_PT] = 0.0,
-	[WATER_PT] = 0.5,
-	[LAVA_PT] = 1.0,
+inline constexpr double_t PART_COND[] = {
+	0.0, // SAND_PT
+	0.5, // WATER_PT
+	1.0, // LAVA_PT
 };
 
-static const double_t PART_MASS[] = {
-	[SAND_PT] = 1.2,
-	[WATER_PT] = 0.8,
-	[LAVA_PT] = 2.0,
+inline constexpr double_t PART_MASS[] = {
+	1.2, // SAND_PT
+	0.8, // WATER_PT
+	2.0, // LAVA_PT
 };
 
-static const double_t PART_DENSE[] = {
-	[SAND_PT] = 1.0,
-	[WATER_PT] = 0.8,
-	[LAVA_PT] = 0.9,
+inline constexpr double_t PART_DENSE[] = {
+	1.0, // SAND_PT
+	0.8, // WATER_PT
+	0.9, // LAVA_PT
 };
 
-static const double_t PART_FLUID[] = {
-	[SAND_PT] = 0.0,
-	[WATER_PT] = 2.0,
-	[LAVA_PT] = 0.5,
+inline constexpr double_t PART_FLUID[] = {
+	0.0, // SAND_PT
+	2.0, // WATER_PT
+	0.5, // LAVA_PT
 };
+
+// One entry per ParticleType, in enum order.
+static_assert(std::size(PART_COLORS) == ParticleTypeLen);
+static_assert(std::size(PART_TEMP) == ParticleTypeLen);
+static_assert(std::size(PART_COND) == ParticleTypeLen);
+static_assert(std::size(PART_MASS) == ParticleTypeLen);
+static_assert(std::size(PART_DENSE) == ParticleTypeLen);
+static_assert(std::size(PART_FLUID) == ParticleTypeLen);
 
 #endif

@@ -1,45 +1,40 @@
 #include "../includes/Game.hpp"
 #include "Window.hpp"
+#include <cstdlib>
 #include <deque>
 
 // Window Settings
-static const char	*windowTitle = "Gravity Sand";
-static const int	 windowWidth = 1200;
-static const int	 windowHeight = 800;
-static const int	 frameLimit = 120;
-static const raylib::Vector2 drawFpsPos = raylib::Vector2(10.0f, 10.0f);
+constexpr char windowTitle[] = "Gravity Sand";
+constexpr int windowWidth = 1200;
+constexpr int windowHeight = 800;
+constexpr int frameLimit = 120;
+constexpr raylib::Vector2 drawFpsPos = raylib::Vector2(10.0f, 10.0f);
 
 // Game Camera2D Settings
-static const float	 posX = windowWidth / 2.0f;
-static const float	 posY = windowHeight / 2.0f;
-static const raylib::Vector2 screenMiddle = raylib::Vector2(posX, posY);
-static const raylib::Vector2 target = screenMiddle;
-static const raylib::Vector2 offset = screenMiddle;
-static const float	 rotation = 0.0f;
-static const float	 zoom = 1.0f;
+constexpr float posX = windowWidth / 2.0f;
+constexpr float posY = windowHeight / 2.0f;
+constexpr raylib::Vector2 screenMiddle = raylib::Vector2(posX, posY);
+constexpr raylib::Vector2 target = screenMiddle;
+constexpr raylib::Vector2 offset = screenMiddle;
+constexpr float rotation = 0.0f;
+constexpr float zoom = 1.0f;
 
 // Render Texture Settings
-static const raylib::Vector2 axisCenter = raylib::Vector2(0.0f, 0.0f);
-static const raylib::Color backGroundColor = raylib::Color(0, 0, 24, 255);
-static const raylib::Color screenColorTint = WHITE;
+constexpr raylib::Vector2 axisCenter = raylib::Vector2(0.0f, 0.0f);
+constexpr raylib::Color backGroundColor = raylib::Color(0, 0, 24, 255);
+constexpr raylib::Color screenColorTint = WHITE;
 
 // Simulation Settings
-static const int   initialParticleAmount = 30000;
-static const float defaultGravityValue = 30.0f;
+constexpr int initialParticleAmount = 30000;
+constexpr float defaultGravityValue = 30.0f;
 
 void initParticles(Game &game) {
-	float	randYPos;
-	float	randXPos;
-	raylib::Vector2 pos;
-
 	game.particles = std::deque<Particle>(initialParticleAmount);
-	for (std::deque<Particle>::iterator p = game.particles.begin();
-		 p != game.particles.cend(); p++) {
-		randXPos = std::rand() % windowWidth;
-		randYPos = std::rand() % windowHeight;
-		pos = raylib::Vector2(randXPos, randYPos);
-		(*p).setPos(pos);
-		(*p).setNewType(rand() % ParticleTypeLen);
+	for (Particle &p : game.particles) {
+		const raylib::Vector2 pos(std::rand() % windowWidth,
+								  std::rand() % windowHeight);
+		p.setPos(pos);
+		p.setNewType(std::rand() % ParticleTypeLen);
 		game.quadTree.setMin(pos);
 		game.quadTree.setMax(pos);
 	}
@@ -47,8 +42,6 @@ void initParticles(Game &game) {
 
 void initEngine(Game &game) {
 	initParticles(game);
-	game.drawQuads = false;
-	game.gravityOn = false;
 	game.gravityValue = defaultGravityValue;
 	game.camera = raylib::Camera2D(offset, target, rotation, zoom);
 	game.screen = raylib::RenderTexture2D(windowWidth, windowHeight);
@@ -56,14 +49,13 @@ void initEngine(Game &game) {
 }
 
 void renderGame(Game &game) {
-	static const raylib::Vector2 windowSize = raylib::Vector2(windowWidth, windowHeight);
+	constexpr raylib::Vector2 windowSize(windowWidth, windowHeight);
 	game.screen.BeginMode();
 	ClearBackground(backGroundColor);
-	for (std::deque<Particle>::iterator p = game.particles.begin();
-		 p != game.particles.cend(); p++) {
-		(*p).renderAt(game.camera, windowSize);
-		game.quadTree.setMin((*p).getPos());
-		game.quadTree.setMax((*p).getPos());
+	for (const Particle &p : game.particles) {
+		p.renderAt(game.camera, windowSize);
+		game.quadTree.setMin(p.getPos());
+		game.quadTree.setMax(p.getPos());
 	}
 	game.screen.EndMode();
 	DrawTexture(game.screen.texture, axisCenter.x, axisCenter.y,
