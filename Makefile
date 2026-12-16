@@ -5,7 +5,7 @@
 
 CXX = g++
 CXXFLAGS = -Wall -Wextra -Werror -g -fopenmp
-STDRULE = -std=c++11
+STDRULE = -std=c++20
 NAME = gravsim
 DEBUG = valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --suppressions=./valgrind.supp -s
 
@@ -46,7 +46,7 @@ $(NAME): $(OBJS)
 	$(CXX) $(CXXFLAGS) $(STDRULE) $(OBJS) -o $(NAME) $(INCS)
 
 %.o: %.cpp $(INCLUDES)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(STDRULE) -c $< -o $@
 
 clean:
 	$(RM) $(OBJS)
