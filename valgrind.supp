@@ -1,4 +1,4 @@
-#this is a .supp file for valgrind for raylib leaks suppressions and imgui for raylib
+#this is a .supp file for valgrind for raylib leaks suppressions
 {
     <raylib>
     Memcheck:Leak

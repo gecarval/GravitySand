@@ -1,89 +1,82 @@
 #include "../includes/Game.hpp"
+#include "Window.hpp"
+#include <cstdlib>
 #include <deque>
 
 // Window Settings
-static const char	*windowTitle = "Gravity Sand";
-static const int	 windowWidth = 1200;
-static const int	 windowHeight = 800;
-static const int	 frameLimit = 120;
-static const Vector2 drawFpsPos = (Vector2){10.0f, 10.0f};
+constexpr char			  windowTitle[] = "Gravity Sand";
+constexpr int			  windowWidth = 1200;
+constexpr int			  windowHeight = 800;
+constexpr int			  frameLimit = 120;
+constexpr raylib::Vector2 drawFpsPos = raylib::Vector2(10.0f, 10.0f);
 
 // Game Camera2D Settings
-static const float	 posX = windowWidth / 2.0f;
-static const float	 posY = windowHeight / 2.0f;
-static const Vector2 screenMiddle = (Vector2){posX, posY};
-static const Vector2 target = screenMiddle;
-static const Vector2 offset = screenMiddle;
-static const float	 rotation = 0.0f;
-static const float	 zoom = 1.0f;
+constexpr float			  posX = windowWidth / 2.0f;
+constexpr float			  posY = windowHeight / 2.0f;
+constexpr raylib::Vector2 screenMiddle = raylib::Vector2(posX, posY);
+constexpr raylib::Vector2 target = screenMiddle;
+constexpr raylib::Vector2 offset = screenMiddle;
+constexpr float			  rotation = 0.0f;
+constexpr float			  zoom = 1.0f;
 
 // Render Texture Settings
-static const Vector2 axisCenter = (Vector2){0.0f, 0.0f};
-static const Color	 backGroundColor = (Color){0, 0, 24, 255};
-static const Color	 screenColorTint = WHITE;
+constexpr raylib::Vector2 axisCenter = raylib::Vector2(0.0f, 0.0f);
+constexpr raylib::Color	  backGroundColor = raylib::Color(0, 0, 24, 255);
+constexpr raylib::Color	  screenColorTint = WHITE;
 
 // Simulation Settings
-static const int   initialParticleAmount = 30000;
-static const float defaultGravityValue = 30.0f;
+constexpr int	initialParticleAmount = 30000;
+constexpr float defaultGravityValue = 30.0f;
 
 void initParticles(Game &game) {
-	float	randYPos;
-	float	randXPos;
-	Vector2 pos;
-
 	game.particles = std::deque<Particle>(initialParticleAmount);
-	for (std::deque<Particle>::iterator p = game.particles.begin();
-		 p != game.particles.cend(); p++) {
-		randXPos = std::rand() % windowWidth;
-		randYPos = std::rand() % windowHeight;
-		pos = (Vector2){randXPos, randYPos};
-		(*p).setPos(pos);
-		(*p).setNewType(rand() % ParticleTypeLen);
+	for (Particle &p : game.particles) {
+		const raylib::Vector2 pos(std::rand() % windowWidth,
+								  std::rand() % windowHeight);
+		p.setPos(pos);
+		p.setNewType(std::rand() % ParticleTypeLen);
 		game.quadTree.setMin(pos);
 		game.quadTree.setMax(pos);
 	}
 }
 
 void initEngine(Game &game) {
-	InitWindow(windowWidth, windowHeight, windowTitle);
-	SetTargetFPS(frameLimit);
-	rlImGuiSetup(true);
 	initParticles(game);
-	game.drawQuads = false;
-	game.gravity.setGravity(defaultGravityValue);
-	game.camera = (Camera2D){offset, target, rotation, zoom};
-	game.screen = LoadRenderTexture(windowWidth, windowHeight);
+	game.gravityValue = defaultGravityValue;
+	game.camera = raylib::Camera2D(offset, target, rotation, zoom);
+	game.screen = raylib::RenderTexture2D(windowWidth, windowHeight);
+	initMenu(game);
 }
 
 void renderGame(Game &game) {
-	static const Vector2 windowSize = (Vector2){windowWidth, windowHeight};
-	BeginTextureMode(game.screen);
+	constexpr raylib::Vector2 windowSize(windowWidth, windowHeight);
+	game.screen.BeginMode();
 	ClearBackground(backGroundColor);
-	for (std::deque<Particle>::iterator p = game.particles.begin();
-		 p != game.particles.cend(); p++) {
-		(*p).renderAt(game.camera, windowSize);
-		game.quadTree.setMin((*p).getPos());
-		game.quadTree.setMax((*p).getPos());
+	for (const Particle &p : game.particles) {
+		p.renderAt(game.camera, windowSize);
+		game.quadTree.setMin(p.getPos());
+		game.quadTree.setMax(p.getPos());
 	}
-	EndTextureMode();
+	game.screen.EndMode();
 	DrawTexture(game.screen.texture, axisCenter.x, axisCenter.y,
 				screenColorTint);
-	BeginMode2D(game.camera);
+	game.camera.BeginMode();
 	if (game.drawQuads) {
 		game.quadTree.renderQuads(game.camera);
 	}
-	EndMode2D();
+	game.camera.EndMode();
 	DrawFPS(drawFpsPos.x, drawFpsPos.y);
 }
 
 void updateEngine(Game &game) {
-	engineInput(game);
+	const bool mouseOverUI = updateMenu(game);
+	engineInput(game, mouseOverUI);
 	game.quadTree.build(game.particles);
 	game.gravity.attract(game.quadTree);
 	game.updateParticlesVectors();
 	BeginDrawing();
 	renderGame(game);
-	renderImGui(game);
+	renderMenu(game);
 	EndDrawing();
 	game.quadTree.clear();
 }
@@ -91,15 +84,15 @@ void updateEngine(Game &game) {
 void endEngine(Game &game) {
 	game.quadTree.clear();
 	game.particles.clear();
-	UnloadTexture(game.screen.texture);
-	rlImGuiShutdown();
-	CloseWindow();
 }
 
 int main(void) {
+	// Declared before Game so the window outlives the GPU resources in it.
+	raylib::Window window(windowWidth, windowHeight, windowTitle);
+	window.SetTargetFPS(frameLimit);
 	Game game;
 	initEngine(game);
-	while (!WindowShouldClose()) {
+	while (!window.ShouldClose()) {
 		updateEngine(game);
 	}
 	endEngine(game);

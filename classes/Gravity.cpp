@@ -11,8 +11,8 @@ Gravity::~Gravity() {
 
 void Gravity::attract(std::deque<Particle> &p) {
 	if (this->gravity == 0.0) return;
-	for (std::deque<Particle>::iterator p1 = p.begin(); p1 != p.cend(); p1++) {
-		for (std::deque<Particle>::iterator p2 = p1; p2 != p.cend(); p2++) {
+	for (auto p1 = p.begin(); p1 != p.end(); ++p1) {
+		for (auto p2 = p1; p2 != p.end(); ++p2) {
 			(*p1).attract(*p2, this->gravity);
 		}
 	}
@@ -34,7 +34,7 @@ void Gravity::attract(const QuadTree &node) {
 			if (p[j] == nullptr) break;
 			p[i]->attract(*p[j], this->gravity);
 		}
-		u_int8_t sector = node.getSector();
+		std::uint8_t sector = node.getSector();
 		for (const QuadTree *n = node.getParent(); n != nullptr;
 			 n = n->getParent()) {
 			if (!n->isEmpty()) {

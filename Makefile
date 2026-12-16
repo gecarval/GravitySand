@@ -5,16 +5,20 @@
 
 CXX = g++
 CXXFLAGS = -Wall -Wextra -Werror -g -fopenmp
-STDRULE = -std=c++11
+STDRULE = -std=c++20
 NAME = gravsim
 DEBUG = valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --suppressions=./valgrind.supp -s
 
-SRC =	./includes/imgui/imgui_demo.cpp		\
-		./includes/imgui/imgui_tables.cpp	\
-		./includes/imgui/rlImGui.cpp		\
-		./includes/imgui/imgui.cpp			\
-		./includes/imgui/imgui_draw.cpp		\
-		./includes/imgui/imgui_widgets.cpp	\
+SRC =	./classes/core/Object.cpp			\
+		./classes/ui/Focus.cpp				\
+		./classes/ui/UI.cpp					\
+		./classes/ui/Button.cpp				\
+		./classes/ui/Slider.cpp				\
+		./classes/ui/Dropdown.cpp			\
+		./classes/ui/FlexBox.cpp			\
+		./classes/ui/ContextMenu.cpp		\
+		./classes/ui/TabBar.cpp				\
+		./classes/ui/Checkbox.cpp			\
 		./classes/Particle.cpp				\
 		./classes/QuadTree.cpp				\
 		./classes/Gravity.cpp				\
@@ -23,19 +27,19 @@ SRC =	./includes/imgui/imgui_demo.cpp		\
 		./srcs/main.cpp
 
 INCS = -I./classes/							\
-	   -L./classes/							\
+	   -I./classes/core/					\
+	   -I./classes/ui/						\
 	   -I./includes							\
-	   -L./includes/						\
-	   -I./includes/imgui/					\
-	   -L./includes/imgui/					\
-	   -I./includes/imgui/extras/			\
-	   -L./includes/imgui/extras/			\
-	   ./includes/raylib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
+	   -I./includes/raylib/
+
+LIBS = ./lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
 
 INCLUDES = ./includes/Game.hpp		\
 		   ./classes/Particle.hpp	\
 		   ./classes/Gravity.hpp	\
-		   ./classes/QuadTree.hpp
+		   ./classes/QuadTree.hpp	\
+		   $(wildcard ./classes/core/*.hpp)	\
+		   $(wildcard ./classes/ui/*.hpp)
 
 OBJS = $(SRC:.cpp=.o)
 RM = rm -f
@@ -43,10 +47,10 @@ RM = rm -f
 all: $(NAME)
 
 $(NAME): $(OBJS)
-	$(CXX) $(CXXFLAGS) $(STDRULE) $(OBJS) -o $(NAME) $(INCS)
+	$(CXX) $(CXXFLAGS) $(STDRULE) $(OBJS) -o $(NAME) $(LIBS)
 
 %.o: %.cpp $(INCLUDES)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(STDRULE) $(INCS) -c $< -o $@
 
 clean:
 	$(RM) $(OBJS)
