@@ -9,13 +9,7 @@ STDRULE = -std=c++20
 NAME = gravsim
 DEBUG = valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --suppressions=./valgrind.supp -s
 
-SRC =	./includes/imgui/imgui_demo.cpp		\
-		./includes/imgui/imgui_tables.cpp	\
-		./includes/imgui/rlImGui.cpp		\
-		./includes/imgui/imgui.cpp			\
-		./includes/imgui/imgui_draw.cpp		\
-		./includes/imgui/imgui_widgets.cpp	\
-		./classes/core/Object.cpp			\
+SRC =	./classes/core/Object.cpp			\
 		./classes/ui/Focus.cpp				\
 		./classes/ui/UI.cpp					\
 		./classes/ui/Button.cpp				\
@@ -24,6 +18,7 @@ SRC =	./includes/imgui/imgui_demo.cpp		\
 		./classes/ui/FlexBox.cpp			\
 		./classes/ui/ContextMenu.cpp		\
 		./classes/ui/TabBar.cpp				\
+		./classes/ui/Checkbox.cpp			\
 		./classes/Particle.cpp				\
 		./classes/QuadTree.cpp				\
 		./classes/Gravity.cpp				\
@@ -35,9 +30,7 @@ INCS = -I./classes/							\
 	   -I./classes/core/					\
 	   -I./classes/ui/						\
 	   -I./includes							\
-	   -I./includes/raylib/					\
-	   -I./includes/imgui/					\
-	   -I./includes/imgui/extras/
+	   -I./includes/raylib/
 
 LIBS = ./lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
 

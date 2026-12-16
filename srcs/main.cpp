@@ -46,12 +46,13 @@ void initParticles(Game &game) {
 }
 
 void initEngine(Game &game) {
-	rlImGuiSetup(true);
 	initParticles(game);
 	game.drawQuads = false;
-	game.gravity.setGravity(defaultGravityValue);
+	game.gravityOn = false;
+	game.gravityValue = defaultGravityValue;
 	game.camera = raylib::Camera2D(offset, target, rotation, zoom);
 	game.screen = raylib::RenderTexture2D(windowWidth, windowHeight);
+	initMenu(game);
 }
 
 void renderGame(Game &game) {
@@ -76,13 +77,14 @@ void renderGame(Game &game) {
 }
 
 void updateEngine(Game &game) {
-	engineInput(game);
+	const bool mouseOverUI = updateMenu(game);
+	engineInput(game, mouseOverUI);
 	game.quadTree.build(game.particles);
 	game.gravity.attract(game.quadTree);
 	game.updateParticlesVectors();
 	BeginDrawing();
 	renderGame(game);
-	renderImGui(game);
+	renderMenu(game);
 	EndDrawing();
 	game.quadTree.clear();
 }
@@ -90,7 +92,6 @@ void updateEngine(Game &game) {
 void endEngine(Game &game) {
 	game.quadTree.clear();
 	game.particles.clear();
-	rlImGuiShutdown();
 }
 
 int main(void) {
