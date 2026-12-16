@@ -1,7 +1,9 @@
 #ifndef PARTICLE_HPP
 #define PARTICLE_HPP
-#include "../includes/raylib/raylib.h"
-#include "../includes/raylib/raymath.h"
+#include "Camera2D.hpp"
+#include "Color.hpp"
+#include "Rectangle.hpp"
+#include "Vector2.hpp"
 #include <cmath>
 
 static const int PART_SIZE = 2;
@@ -9,42 +11,42 @@ static const int PART_SIZE = 2;
 class Particle {
   private:
 	int		  type;
-	Color	  color;
-	Vector2	  pos;
-	Vector2	  vel;
-	Vector2	  acel;
+	raylib::Color	  color;
+	raylib::Vector2	  pos;
+	raylib::Vector2	  vel;
+	raylib::Vector2	  acel;
 	double_t  mass;
 	double_t  density;
 	double_t  fluidity;
 	double_t  temperature;
 	double_t  tempConductivity;
-	Rectangle size;
+	raylib::Rectangle size;
 
   public:
 	Particle();
 	Particle(const int &type);
-	Particle(const int &type, const Vector2 &pos);
+	Particle(const int &type, const raylib::Vector2 &pos);
 	Particle &operator=(const Particle &other);
 	~Particle();
 	void update(void);
 	void render(void) const;
-	void renderAt(const Camera2D &c, const Vector2 &windowSize) const;
+	void renderAt(const raylib::Camera2D &c, const raylib::Vector2 &windowSize) const;
 	void intersect(const Particle &other) const;
 	void attract(Particle &other, const double_t &G);
-	void attract(const Vector2 &v, const double_t &m, const double_t &G);
-	const Rectangle &getSize(void) const;
-	void			 setSize(const Rectangle &data);
+	void attract(const raylib::Vector2 &v, const double_t &m, const double_t &G);
+	const raylib::Rectangle &getSize(void) const;
+	void			 setSize(const raylib::Rectangle &data);
 	const int		&getType(void) const;
 	void			 setType(const int &data);
 	void			 setNewType(const int &data);
-	const Color		&getColor(void) const;
-	void			 setColor(const Color &data);
-	const Vector2	&getPos(void) const;
-	void			 setPos(const Vector2 &data);
-	const Vector2	&getVel(void) const;
-	void			 setVel(const Vector2 &data);
-	const Vector2	&getAcel(void) const;
-	void			 setAcel(const Vector2 &data);
+	const raylib::Color		&getColor(void) const;
+	void			 setColor(const raylib::Color &data);
+	const raylib::Vector2	&getPos(void) const;
+	void			 setPos(const raylib::Vector2 &data);
+	const raylib::Vector2	&getVel(void) const;
+	void			 setVel(const raylib::Vector2 &data);
+	const raylib::Vector2	&getAcel(void) const;
+	void			 setAcel(const raylib::Vector2 &data);
 	const double_t	&getMass(void) const;
 	void			 setMass(const double_t &data);
 	const double_t	&getDensity(void) const;

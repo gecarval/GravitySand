@@ -24,10 +24,10 @@ class QuadTree {
 	QuadTree *sw;
 	QuadTree *se;
 	Particle *p[MAX_CAPACITY];
-	Rectangle quad;
-	Vector2	  massCenter;
-	Vector2	  min;
-	Vector2	  max;
+	raylib::Rectangle quad;
+	raylib::Vector2	  massCenter;
+	raylib::Vector2	  min;
+	raylib::Vector2	  max;
 	double_t  totalMass;
 	size_t	  level;
 	size_t	  count;
@@ -40,20 +40,20 @@ class QuadTree {
   public:
 	QuadTree();
 	~QuadTree();
-	QuadTree(QuadTree *parent, const Rectangle &quad, const size_t &lvl,
+	QuadTree(QuadTree *parent, const raylib::Rectangle &quad, const size_t &lvl,
 			 const uint8_t &sector);
 	void			 clear(void);
 	void			 insert(Particle *p);
 	void			 build(std::deque<Particle> &p);
-	void			 renderQuads(const Camera2D &c);
+	void			 renderQuads(const raylib::Camera2D &c);
 	void			 setTotalMass(const double_t &m);
 	const double_t	&getTotalMass(void) const;
-	void			 setMassCenter(const Vector2 &v);
-	const Vector2	&getMassCenter(void) const;
-	void			 setMin(const Vector2 &v);
-	const Vector2	&getMin(void) const;
-	void			 setMax(const Vector2 &v);
-	const Vector2	&getMax(void) const;
+	void			 setMassCenter(const raylib::Vector2 &v);
+	const raylib::Vector2	&getMassCenter(void) const;
+	void			 setMin(const raylib::Vector2 &v);
+	const raylib::Vector2	&getMin(void) const;
+	void			 setMax(const raylib::Vector2 &v);
+	const raylib::Vector2	&getMax(void) const;
 	void			 setLevel(const size_t &lvl);
 	const size_t	&getLevel(void) const;
 	void			 isDivided(const bool &state);

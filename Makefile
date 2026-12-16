@@ -23,14 +23,12 @@ SRC =	./includes/imgui/imgui_demo.cpp		\
 		./srcs/main.cpp
 
 INCS = -I./classes/							\
-	   -L./classes/							\
 	   -I./includes							\
-	   -L./includes/						\
+	   -I./includes/raylib/					\
 	   -I./includes/imgui/					\
-	   -L./includes/imgui/					\
-	   -I./includes/imgui/extras/			\
-	   -L./includes/imgui/extras/			\
-	   ./includes/raylib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
+	   -I./includes/imgui/extras/
+
+LIBS = ./lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
 
 INCLUDES = ./includes/Game.hpp		\
 		   ./classes/Particle.hpp	\
@@ -43,10 +41,10 @@ RM = rm -f
 all: $(NAME)
 
 $(NAME): $(OBJS)
-	$(CXX) $(CXXFLAGS) $(STDRULE) $(OBJS) -o $(NAME) $(INCS)
+	$(CXX) $(CXXFLAGS) $(STDRULE) $(OBJS) -o $(NAME) $(LIBS)
 
 %.o: %.cpp $(INCLUDES)
-	$(CXX) $(CXXFLAGS) $(STDRULE) -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(STDRULE) $(INCS) -c $< -o $@
 
 clean:
 	$(RM) $(OBJS)

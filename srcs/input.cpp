@@ -3,12 +3,13 @@
 void engineInput(Game &game) {
 	const float	  walkSpeed = 20.0f / game.camera.zoom;
 	const float	  zoomDelta = GetMouseWheelMove() * game.camera.zoom * 0.1f;
-	const Vector2 mousePan = GetMouseDelta() / game.camera.zoom;
+	const raylib::Vector2 mousePan =
+		raylib::Vector2(GetMouseDelta()) / game.camera.zoom;
 	static const float minZoom = 0.1f;
 	static const float maxZoom = 3.0f;
 
 	if (IsMouseButtonDown(MOUSE_RIGHT_BUTTON)) {
-		game.camera.target -= mousePan;
+		game.camera.target = raylib::Vector2(game.camera.target) - mousePan;
 	}
 	if (IsKeyDown(KEY_W)) {
 		game.camera.target.y -= walkSpeed;
