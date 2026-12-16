@@ -86,6 +86,8 @@ void QuadTree::clear(void) {
 		delete this;
 		return;
 	}
+	this->massCenter = raylib::Vector2();
+	for (std::size_t i = 0; i < MAX_CAPACITY; i++) this->p[i] = nullptr;
 	this->totalMass = 0.0;
 	this->sector = PARENT;
 	this->level = 0;
