@@ -18,9 +18,16 @@ class Brush : public Object {
 	std::size_t		_material;
 	bool			_stroking;
 	bool			_warned;
+	bool			_picking;
 	raylib::Vector2 _last;
+	raylib::Vector2 _pickPress;
 
 	static constexpr float _wheelFactor = 1.15f;
+	static constexpr float _pickMaxDrag = 5.0f;
+
+	Brush &pickWithMiddleClick(const World &world,
+							   const CameraController &camera,
+							   bool mouseOverUI);
 
 	Brush &resizeWithWheel(Settings &settings);
 	Brush &stamp(World &world, const Settings::Brush &brush,

@@ -36,6 +36,7 @@ class Hud : public Object {
 	std::string stateText(const Frame &frame) const;
 	const Hud  &drawOverlay(const Frame &frame) const;
 	const Hud  &drawStatusBar(const Frame &frame) const;
+	const Hud  &drawLegend(const Frame &frame) const;
 
   public:
 	Hud() = default;

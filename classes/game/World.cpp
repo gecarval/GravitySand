@@ -1,6 +1,9 @@
 #include "World.hpp"
 
+#include "Heatmap.hpp"
+
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <numbers>
@@ -13,7 +16,9 @@ World::World(const Settings::World &config, const MaterialRegistry &materials)
 	  _capacity(static_cast<std::size_t>(config.maxParticles)), _cache(nullptr),
 	  _shift(std::countr_zero(static_cast<unsigned>(config.getChunkCells()))),
 	  _size(config.getChunkCells()), _mask(config.getChunkCells() - 1),
-	  _parity(0), _chunkLimitHit(false), _awakeChunks(0) {
+	  _parity(0), _chunkLimitHit(false), _awakeChunks(0), _stepped(0),
+	  _sleepEnabled(true), _sleepTicks(10), _renderMode(0), _hasDown(false),
+	  _downX(0.0f), _downY(0.0f), _ground(0.0f) {
 	_particles.reserve(_capacity);
 	if (isFixed()) createFixedChunks();
 	spawnPreset();
@@ -113,7 +118,7 @@ World &World::place(std::size_t index, std::int32_t x, std::int32_t y) {
 	++chunk->count;
 	chunk->changed = true;
 	chunk->pixelsDirty = true;
-	return *this;
+	return wakeAround(x, y);
 }
 
 World &World::unplace(const Particle &particle) {
@@ -122,7 +127,69 @@ World &World::unplace(const Particle &particle) {
 	--chunk->count;
 	chunk->changed = true;
 	chunk->pixelsDirty = true;
+	return wakeAround(particle.x, particle.y);
+}
+
+World &World::wakeAround(std::int32_t x, std::int32_t y) {
+	for (std::int32_t dy = -1; dy <= 1; ++dy)
+		for (std::int32_t dx = -1; dx <= 1; ++dx) {
+			const Chunk *chunk = findChunk((x + dx) >> _shift, (y + dy) >> _shift);
+			if (chunk == nullptr) continue;
+			const std::int32_t index = chunk->cells[local(x + dx, y + dy)];
+			if (index >= 0) _particles[static_cast<std::size_t>(index)].still = 0;
+		}
 	return *this;
+}
+
+// A heavier particle sinks into a lighter fluid along gravity; a lighter one
+// rises into a heavier fluid against it. The chance per try is
+// 1 - lighter / heavier, so equal densities never swap.
+bool World::displace(std::size_t index, const Target &target, int dx, int dy) {
+	if (!_hasDown) return false;
+	Chunk			  *targetChunk = findChunk(target.x >> _shift, target.y >> _shift);
+	const std::size_t  other = static_cast<std::size_t>(
+		 targetChunk->cells[local(target.x, target.y)]);
+	Particle		  &mover = _particles[index];
+	Particle		  &fluid = _particles[other];
+	const Substance::Properties &a = _materials.at(mover.material).getProperties();
+	const Substance::Properties &b = _materials.at(fluid.material).getProperties();
+	if (a.rigid || b.rigid || b.kind == Substance::Kind::Solid) return false;
+	const float along = static_cast<float>(dx) * _downX +
+						static_cast<float>(dy) * _downY;
+	const bool sinks = a.density > b.density && along > 0.0f;
+	const bool rises = a.density < b.density && along < 0.0f;
+	if (!sinks && !rises) return false;
+	const float heavier = std::max(a.density, b.density);
+	const float chance =
+		heavier > 0.0f ? 1.0f - std::min(a.density, b.density) / heavier : 0.0f;
+	if (!_random.chance(chance)) {
+		mover.still = 0;
+		return false;
+	}
+	const std::int32_t fromX = mover.x;
+	const std::int32_t fromY = mover.y;
+	Chunk			  *fromChunk = findChunk(fromX >> _shift, fromY >> _shift);
+	fromChunk->cells[local(fromX, fromY)] = static_cast<std::int32_t>(other);
+	targetChunk = findChunk(target.x >> _shift, target.y >> _shift);
+	targetChunk->cells[local(target.x, target.y)] =
+		static_cast<std::int32_t>(index);
+	mover.x = target.x;
+	mover.y = target.y;
+	fluid.x = fromX;
+	fluid.y = fromY;
+	mover.velocityX *= chance;
+	mover.velocityY *= chance;
+	fluid.velocityX = 0.0f;
+	fluid.velocityY = 0.0f;
+	fluid.state = static_cast<std::uint8_t>(
+		(fluid.state & ~Particle::parityBit) | _parity);
+	for (Chunk *chunk : {fromChunk, targetChunk}) {
+		chunk->changed = true;
+		chunk->pixelsDirty = true;
+	}
+	wakeAround(fromX, fromY);
+	wakeAround(target.x, target.y);
+	return true;
 }
 
 World::Cell World::probe(std::int32_t x, std::int32_t y) const {
@@ -146,6 +213,8 @@ World::Move World::tryMove(std::size_t index, int dx, int dy) {
 	case Cell::Void:
 		remove(index);
 		return Move::Removed;
+	case Cell::Occupied:
+		return displace(index, target, dx, dy) ? Move::Moved : Move::Blocked;
 	default:
 		return Move::Blocked;
 	}
@@ -172,10 +241,11 @@ World::Move World::axisStep(std::size_t index, float &offset, float &velocity,
 }
 
 bool World::travel(std::size_t index, const StepContext &context,
-				   const Substance::Properties &properties) {
+				   const Substance::Properties &properties,
+				   float accelerationX, float accelerationY) {
 	Particle &particle = _particles[index];
-	particle.velocityX += context.gravityX * properties.gravityScale * context.dt;
-	particle.velocityY += context.gravityY * properties.gravityScale * context.dt;
+	particle.velocityX += accelerationX * context.dt;
+	particle.velocityY += accelerationY * context.dt;
 	if (properties.drag > 0.0f) {
 		const float keep = std::max(0.0f, 1.0f - properties.drag * context.dt);
 		particle.velocityX *= keep;
@@ -214,8 +284,10 @@ bool World::travel(std::size_t index, const StepContext &context,
 	}
 	if (std::abs(particle.velocityX) < _restSpeed) particle.velocityX = 0.0f;
 	if (std::abs(particle.velocityY) < _restSpeed) particle.velocityY = 0.0f;
-	if (particle.velocityX != 0.0f || particle.velocityY != 0.0f)
+	if (particle.velocityX != 0.0f || particle.velocityY != 0.0f) {
 		findChunk(particle.x >> _shift, particle.y >> _shift)->active = true;
+		particle.still = 0;
+	}
 	return true;
 }
 
@@ -229,6 +301,13 @@ World &World::remove(std::size_t index) {
 			->cells[local(moved.x, moved.y)] = static_cast<std::int32_t>(index);
 	}
 	_particles.pop_back();
+	return *this;
+}
+
+World &World::keepAwake(std::size_t index) {
+	Particle &particle = _particles[index];
+	particle.still = 0;
+	findChunk(particle.x >> _shift, particle.y >> _shift)->active = true;
 	return *this;
 }
 
@@ -264,8 +343,8 @@ World::Spawn World::spawn(std::size_t material, std::int32_t x,
 	particle.temperature = kind.getProperties().temperature;
 	particle.life = kind.spawnLife(_random);
 	particle.material = static_cast<std::uint16_t>(material);
-	particle.updated = _parity;
 	particle.shade = static_cast<std::uint8_t>(_random.below(256));
+	particle.state = _parity;
 	_particles.push_back(particle);
 	place(_particles.size() - 1, x, y);
 	chunkAt(x, y, false)->awake = _wakeTicks;
@@ -356,20 +435,84 @@ World &World::spawnPreset() {
 	return *this;
 }
 
-StepContext World::contextFor(float dt, const Settings::Gravity &gravity) const {
-	StepContext context{};
+StepContext World::contextFor(float dt, const Settings &settings) {
+	const Settings::Gravity &gravity = settings.gravity;
+	StepContext				 context{};
 	context.dt = dt;
 	context.maxCells = static_cast<int>(gravity.maxSpeed);
 	context.down = 2;
+	_hasDown = false;
 	if (!gravity.uniform || gravity.uniformStrength <= 0.0f) return context;
 	const float radians =
 		gravity.uniformAngle * std::numbers::pi_v<float> / 180.0f;
-	context.gravityX = std::cos(radians) * gravity.uniformStrength;
-	context.gravityY = std::sin(radians) * gravity.uniformStrength;
+	_downX = std::cos(radians);
+	_downY = std::sin(radians);
+	_hasDown = true;
+	context.gravity = gravity.uniformStrength;
+	context.gravityX = _downX * gravity.uniformStrength;
+	context.gravityY = _downY * gravity.uniformStrength;
+	context.upX = -_downX;
+	context.upY = -_downY;
 	context.down = static_cast<int>(std::lround(gravity.uniformAngle / 45.0f));
 	context.down = ((context.down % 8) + 8) % 8;
 	context.hasDown = true;
+	context.atmosphere = settings.atmosphere.enabled;
+	context.airDensity = settings.atmosphere.airDensity;
+	context.scaleHeight = settings.atmosphere.scaleHeight;
+	context.stiffness = settings.atmosphere.stiffness;
+	context.bandThickness = settings.atmosphere.bandThickness;
+	if (context.atmosphere) _ground = groundHeight(context.upX, context.upY);
+	context.ground = _ground;
 	return context;
+}
+
+static bool isGas(const MaterialRegistry &materials, const Particle &particle) {
+	return materials.at(particle.material).getKind() == Substance::Kind::Gas;
+}
+
+// The height of the ground along "up": a high percentile of everything that
+// isn't gas, so a few grains in the air don't lift the whole atmosphere.
+float World::groundHeight(float upX, float upY) const {
+	float lowest = 0.0f;
+	float highest = 0.0f;
+	bool  any = false;
+	for (const Particle &particle : _particles) {
+		if (isGas(_materials, particle)) continue;
+		const float height = (particle.x + 0.5f) * upX + (particle.y + 0.5f) * upY;
+		lowest = any ? std::min(lowest, height) : height;
+		highest = any ? std::max(highest, height) : height;
+		any = true;
+	}
+	if (!any) {
+		if (!isFixed()) return 0.0f;
+		float floor = 0.0f;
+		bool  first = true;
+		for (float x : {0.0f, _config.width})
+			for (float y : {0.0f, _config.height}) {
+				const float height = x * upX + y * upY;
+				floor = first ? height : std::min(floor, height);
+				first = false;
+			}
+		return floor;
+	}
+	if (highest - lowest < 1.0f) return highest;
+	std::array<std::size_t, _groundBins> bins{};
+	std::size_t							 total = 0;
+	const float scale = (_groundBins - 1) / (highest - lowest);
+	for (const Particle &particle : _particles) {
+		if (isGas(_materials, particle)) continue;
+		const float height = (particle.x + 0.5f) * upX + (particle.y + 0.5f) * upY;
+		++bins[static_cast<std::size_t>((height - lowest) * scale)];
+		++total;
+	}
+	const std::size_t wanted =
+		static_cast<std::size_t>(static_cast<float>(total) * _groundPercentile);
+	std::size_t seen = 0;
+	for (std::size_t bin = 0; bin < bins.size(); ++bin) {
+		seen += bins[bin];
+		if (seen >= wanted) return lowest + static_cast<float>(bin + 1) / scale;
+	}
+	return highest;
 }
 
 // Downstream chunks go first, so a falling column moves as one piece.
@@ -391,7 +534,8 @@ World::awakeChunksInOrder(const StepContext &context) const {
 
 // Cells are visited from the downstream side, with the cross direction
 // flipped every tick so piles don't lean one way. A particle that moves into
-// a cell visited later is skipped by its `updated` parity.
+// a cell visited later is skipped by its parity bit. Sleeping particles
+// are skipped too.
 World &World::scan(Chunk &chunk, const StepContext &context) {
 	const Direction down = context.hasDown ? directionAt(context.down)
 										   : Direction{0, 1};
@@ -411,8 +555,12 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 			const std::int32_t index = chunk.cells[cell];
 			if (index < 0) continue;
 			Particle &particle = _particles[static_cast<std::size_t>(index)];
-			if (particle.updated == _parity) continue;
-			particle.updated = _parity;
+			if ((particle.state & Particle::parityBit) == _parity) continue;
+			particle.state = static_cast<std::uint8_t>(
+				(particle.state & ~Particle::parityBit) | _parity);
+			if (_sleepEnabled && particle.still >= _sleepTicks) continue;
+			if (particle.still < 255) ++particle.still;
+			++_stepped;
 			_materials.at(particle.material)
 				.step(*this, static_cast<std::size_t>(index), context);
 		}
@@ -420,9 +568,12 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 	return *this;
 }
 
-World &World::step(float dt, const Settings::Gravity &gravity) {
+World &World::step(float dt, const Settings &settings) {
 	_parity ^= 1;
-	const StepContext context = contextFor(dt, gravity);
+	_stepped = 0;
+	_sleepEnabled = settings.time.particleSleep;
+	_sleepTicks = static_cast<std::uint8_t>(settings.time.sleepTicks);
+	const StepContext context = contextFor(dt, settings);
 	for (Chunk *chunk : awakeChunksInOrder(context)) scan(*chunk, context);
 	if (!isFixed()) despawnFar();
 	return settleChunks();
@@ -454,6 +605,7 @@ World &World::despawnFar() {
 World &World::settleChunks() {
 	std::vector<Chunk *> changed;
 	for (const auto &[id, chunk] : _chunks) {
+		if (chunk->awake == 1) chunk->pixelsDirty = true;
 		if (chunk->awake > 0) --chunk->awake;
 		if (chunk->active) chunk->awake = _wakeTicks;
 		if (chunk->changed) changed.push_back(chunk.get());
@@ -485,7 +637,40 @@ World &World::settleChunks() {
 
 World &World::wakeAll() {
 	for (const auto &[id, chunk] : _chunks) chunk->awake = _wakeTicks;
+	for (Particle &particle : _particles) particle.still = 0;
+	return redrawAll();
+}
+
+World &World::redrawAll() {
+	for (const auto &[id, chunk] : _chunks) chunk->pixelsDirty = true;
 	return *this;
+}
+
+bool World::isAsleep(const Particle &particle) const noexcept {
+	return _sleepEnabled && particle.still >= _sleepTicks;
+}
+
+raylib::Color World::pixelFor(const Chunk &chunk, const Particle &particle) const {
+	const Substance &substance = _materials.at(particle.material);
+	switch (static_cast<Settings::RenderMode>(_renderMode)) {
+	case Settings::RenderMode::Temperature:
+		return Heatmap::sample(Heatmap::temperature(particle.temperature));
+	case Settings::RenderMode::Velocity:
+		return Heatmap::sample(Heatmap::speed(std::hypot(
+			particle.velocityX, particle.velocityY)));
+	case Settings::RenderMode::Density:
+		return Heatmap::sample(
+			Heatmap::density(substance.getProperties().density));
+	case Settings::RenderMode::Sleeping: {
+		const bool asleep = chunk.awake == 0 || isAsleep(particle);
+		const raylib::Color base = substance.colorOf(particle);
+		return asleep ? raylib::Color(base.r / 4, base.g / 4, base.b / 4, 255)
+					  : raylib::Color(80, 230, 110, 255);
+	}
+	case Settings::RenderMode::Material:
+		break;
+	}
+	return substance.colorOf(particle);
 }
 
 World &World::refreshPixels(Chunk &chunk) {
@@ -496,8 +681,8 @@ World &World::refreshPixels(Chunk &chunk) {
 			chunk.pixels[i] = BLANK;
 			continue;
 		}
-		const Particle &particle = _particles[static_cast<std::size_t>(index)];
-		chunk.pixels[i] = _materials.at(particle.material).colorOf(particle);
+		chunk.pixels[i] =
+			pixelFor(chunk, _particles[static_cast<std::size_t>(index)]);
 	}
 	if (chunk.texture.id == 0) {
 		const Image image{chunk.pixels.data(), _size, _size, 1,
@@ -538,6 +723,10 @@ static void drawEdges(const Settings::World &config, float line) {
 World &World::draw(const Settings::Render &render, raylib::Rectangle view,
 				   float zoom) {
 	const float line = 1.5f / zoom;
+	if (render.mode != _renderMode) {
+		_renderMode = render.mode;
+		redrawAll();
+	}
 	if (isFixed())
 		DrawRectangleRec(raylib::Rectangle(0, 0, _config.width, _config.height),
 						 worldColor);
@@ -620,6 +809,14 @@ std::size_t World::getAwakeChunkCount() const noexcept {
 
 bool World::isChunkLimitHit() const noexcept {
 	return _chunkLimitHit;
+}
+
+std::size_t World::getSteppedCount() const noexcept {
+	return _stepped;
+}
+
+float World::getGround() const noexcept {
+	return _ground;
 }
 
 std::string_view World::className() const noexcept {

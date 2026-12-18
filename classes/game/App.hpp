@@ -33,7 +33,7 @@ class App : public Object {
 	MaterialRegistry	   _materials;
 	Brush				   _brush;
 	std::unique_ptr<World> _world;
-	SettingsPanel		   _panel;
+	std::unique_ptr<SettingsPanel> _panel;
 	MainMenu			   _mainMenu;
 	PauseMenu			   _pauseMenu;
 	std::unique_ptr<MaterialPalette> _palette;
@@ -49,6 +49,7 @@ class App : public Object {
 	static constexpr raylib::Color _background = raylib::Color(3, 3, 10, 255);
 
 	App &applySettings();
+	App &settingChanged(const Settings::Entry *entry);
 	App &loadMaterials();
 	App &selectMaterialWithKeys();
 	App &placePalette();

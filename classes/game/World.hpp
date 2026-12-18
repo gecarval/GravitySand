@@ -47,6 +47,14 @@ class World : public Object {
 	std::uint8_t										_parity;
 	bool												_chunkLimitHit;
 	std::size_t											_awakeChunks;
+	std::size_t											_stepped;
+	bool												_sleepEnabled;
+	std::uint8_t										_sleepTicks;
+	std::size_t											_renderMode;
+	bool												_hasDown;
+	float												_downX;
+	float												_downY;
+	float												_ground;
 
 	static constexpr int   _wakeTicks = 3;
 	static constexpr int   _freeAfterTicks = 600;
@@ -54,6 +62,8 @@ class World : public Object {
 	static constexpr float _edge = 0.9999f;
 	static constexpr float _infiniteStartWidth = 640.0f;
 	static constexpr float _infiniteStartHeight = 360.0f;
+	static constexpr int   _groundBins = 512;
+	static constexpr float _groundPercentile = 0.99f;
 
 	static std::uint64_t key(std::int32_t chunkX, std::int32_t chunkY) noexcept;
 	Chunk			   *findChunk(std::int32_t chunkX, std::int32_t chunkY) const;
@@ -63,6 +73,9 @@ class World : public Object {
 	Target				resolve(std::int32_t x, std::int32_t y) const;
 	World			   &place(std::size_t index, std::int32_t x, std::int32_t y);
 	World			   &unplace(const Particle &particle);
+	World			   &wakeAround(std::int32_t x, std::int32_t y);
+	bool				displace(std::size_t index, const Target &target, int dx,
+								 int dy);
 	Move				axisStep(std::size_t index, float &offset, float &velocity,
 								 float step, int dx, int dy, float restitution);
 
@@ -71,12 +84,14 @@ class World : public Object {
 	World			  &fillDisk(std::size_t material, raylib::Vector2 centre,
 								float inner, float outer);
 	World			  &fillRect(std::size_t material, raylib::Rectangle area);
-	StepContext		   contextFor(float dt, const Settings::Gravity &gravity) const;
+	StepContext		   contextFor(float dt, const Settings &settings);
+	float			   groundHeight(float upX, float upY) const;
 	std::vector<Chunk *> awakeChunksInOrder(const StepContext &context) const;
 	World			  &scan(Chunk &chunk, const StepContext &context);
 	World			  &despawnFar();
 	World			  &settleChunks();
 	World			  &refreshPixels(Chunk &chunk);
+	raylib::Color	   pixelFor(const Chunk &chunk, const Particle &particle) const;
 
   public:
 	World(const Settings::World &config, const MaterialRegistry &materials);
@@ -86,10 +101,11 @@ class World : public Object {
 	World &operator=(const World &other) = delete;
 	~World() noexcept override = default;
 
-	World &step(float dt, const Settings::Gravity &gravity);
+	World &step(float dt, const Settings &settings);
 	World &draw(const Settings::Render &render, raylib::Rectangle view,
 				float zoom);
 	World &wakeAll();
+	World &redrawAll();
 
 	Spawn spawn(std::size_t material, std::int32_t x, std::int32_t y,
 				bool replace);
@@ -100,8 +116,10 @@ class World : public Object {
 	bool	  isBlocked(const Particle &particle, int direction) const;
 	Move	  tryMove(std::size_t index, int dx, int dy);
 	bool	  travel(std::size_t index, const StepContext &context,
-					 const Substance::Properties &properties);
+					 const Substance::Properties &properties, float accelerationX,
+					 float accelerationY);
 	World	 &remove(std::size_t index);
+	World	 &keepAwake(std::size_t index);
 	Random	 &random() noexcept;
 
 	const Particle		   *particleAt(std::int32_t x, std::int32_t y) const;
@@ -115,6 +133,9 @@ class World : public Object {
 	std::size_t				getChunkCount() const noexcept;
 	std::size_t				getAwakeChunkCount() const noexcept;
 	bool					isChunkLimitHit() const noexcept;
+	std::size_t				getSteppedCount() const noexcept;
+	bool					isAsleep(const Particle &particle) const noexcept;
+	float					getGround() const noexcept;
 
 	std::string_view className() const noexcept override;
 };

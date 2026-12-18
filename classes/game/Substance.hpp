@@ -39,9 +39,18 @@ struct StepContext {
 	float dt;
 	float gravityX;
 	float gravityY;
+	float gravity;
+	float upX;
+	float upY;
 	int	  down;
 	bool  hasDown;
 	int	  maxCells;
+	bool  atmosphere;
+	float ground;
+	float airDensity;
+	float scaleHeight;
+	float stiffness;
+	float bandThickness;
 };
 
 class Substance : public Object {
@@ -65,6 +74,8 @@ class Substance : public Object {
 		float		  lifeMin = -1.0f;
 		float		  lifeMax = -1.0f;
 		float		  temperature = 20.0f;
+		bool		  band = true;
+		float		  height = -1.0f;
 	};
 
   protected:
@@ -76,6 +87,9 @@ class Substance : public Object {
 						 const StepContext &context, int down) const;
 	bool driftSideways(World &world, std::size_t index,
 					   const StepContext &context, int down) const;
+	bool fallWithGravity(World &world, std::size_t index,
+						 const StepContext &context) const;
+	int	 fallDirection(const StepContext &context) const noexcept;
 
   public:
 	explicit Substance(const Properties &properties);
@@ -90,6 +104,7 @@ class Substance : public Object {
 	virtual raylib::Color colorOf(const Particle &particle) const;
 
 	const Properties &getProperties() const noexcept;
+	Properties		 &editProperties() noexcept;
 	const std::string &getName() const noexcept;
 	Kind			  getKind() const noexcept;
 	float			  spawnLife(Random &random) const noexcept;
@@ -109,6 +124,11 @@ class Solid : public Substance {
 };
 
 class Liquid : public Substance {
+  private:
+	static constexpr int _levelReach = 64;
+
+	bool flowSideways(World &world, std::size_t index, int down) const;
+
   public:
 	explicit Liquid(const Properties &properties);
 
@@ -119,6 +139,10 @@ class Liquid : public Substance {
 };
 
 class Gas : public Substance {
+  private:
+	float bandHeight(const StepContext &context,
+					 const Particle	   &particle) const noexcept;
+
   public:
 	explicit Gas(const Properties &properties);
 

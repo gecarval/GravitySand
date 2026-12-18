@@ -4,3 +4,4 @@ gravsim
 config/settings.json
 config/settings.json.tmp
 config/materials.json
+sim_test

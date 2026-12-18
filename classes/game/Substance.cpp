@@ -3,6 +3,7 @@
 #include "World.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 Substance::Substance(const Properties &properties) : _properties(properties) {
 }
@@ -93,24 +94,44 @@ std::string_view Substance::className() const noexcept {
 	return "Substance";
 }
 
-Solid::Solid(const Properties &properties)
-	: Substance(properties) {
+Substance::Properties &Substance::editProperties() noexcept {
+	return _properties;
 }
 
+int Substance::fallDirection(const StepContext &context) const noexcept {
+	return _properties.gravityScale < 0.0f ? context.down + 4 : context.down;
+}
+
+bool Substance::fallWithGravity(World &world, std::size_t index,
+								const StepContext &context) const {
+	return world.travel(index, context, _properties,
+						context.gravityX * _properties.gravityScale,
+						context.gravityY * _properties.gravityScale);
+}
+
+static void damp(Particle &particle, float friction) {
+	particle.velocityX *= 1.0f - friction;
+	particle.velocityY *= 1.0f - friction;
+}
+
+Solid::Solid(const Properties &properties) : Substance(properties) {
+}
+
+// A resting grain only tries to slide with probability 1 - friction. A grain
+// that fails falls asleep until something next to it changes, so high
+// friction holds piles steeper than 45 degrees.
 void Solid::step(World &world, std::size_t index,
-						 const StepContext &context) const {
+				 const StepContext &context) const {
 	if (_properties.rigid) return;
-	if (!world.travel(index, context, _properties)) return;
+	if (!fallWithGravity(world, index, context)) return;
 	if (!context.hasDown) return;
-	const int down = _properties.gravityScale < 0.0f ? context.down + 4
-													 : context.down;
+	const int down = fallDirection(context);
 	Particle &particle = world.particle(index);
 	if (!world.isBlocked(particle, down)) {
 		driftSideways(world, index, context, down);
 		return;
 	}
-	particle.velocityX *= 1.0f - _properties.friction;
-	particle.velocityY *= 1.0f - _properties.friction;
+	damp(particle, _properties.friction);
 	if (world.random().chance(1.0f - _properties.friction))
 		slideDiagonally(world, index, context, down);
 }
@@ -119,20 +140,78 @@ std::string_view Solid::className() const noexcept {
 	return "Solid";
 }
 
-Liquid::Liquid(const Properties &properties)
-	: Substance(properties) {
+Liquid::Liquid(const Properties &properties) : Substance(properties) {
+}
+
+// Surface particles only move sideways toward a drop they can see along
+// their row (looking further than they can move in one tick); particles with
+// something on top of them are pressed sideways into any free cell. A drop can
+// open far along the row without waking anyone nearby, so surface particles
+// with an open side stay awake; in a level pool only the few at the edge of a
+// part-filled top row do.
+bool Liquid::flowSideways(World &world, std::size_t index, int down) const {
+	Particle		 &particle = world.particle(index);
+	const Direction below = directionAt(down);
+	const Direction above = directionAt(down + 4);
+	const Particle *top =
+		world.particleAt(particle.x + above.x, particle.y + above.y);
+	const bool pressed =
+		top != nullptr &&
+		world.getMaterials().at(top->material).getKind() != Kind::Gas;
+	const int first = particle.flow();
+	for (int flow : {first, -first}) {
+		const Direction side = directionAt(flow > 0 ? down - 2 : down + 2);
+		int				run = 0;
+		int				drop = 0;
+		const int		reach = _properties.fluidity * _levelReach;
+		for (int k = 1; k <= reach; ++k) {
+			const std::int32_t x = particle.x + side.x * k;
+			const std::int32_t y = particle.y + side.y * k;
+			const World::Cell  cell = world.probe(x, y);
+			if (cell != World::Cell::Free && cell != World::Cell::Void) break;
+			run = k;
+			const World::Cell under = world.probe(x + below.x, y + below.y);
+			if (under == World::Cell::Free || under == World::Cell::Void) {
+				drop = k;
+				break;
+			}
+		}
+		const int steps = std::min(drop > 0 ? drop : (pressed ? run : 0),
+								   _properties.fluidity);
+		if (steps == 0) continue;
+		particle.setFlow(flow);
+		for (int s = 0; s < steps; ++s) {
+			const World::Move move = world.tryMove(index, side.x, side.y);
+			if (move == World::Move::Removed) return true;
+			if (move == World::Move::Blocked) break;
+		}
+		return true;
+	}
+	particle.setFlow(-first);
+	if (pressed) return false;
+	for (int side : {down - 2, down + 2}) {
+		const Direction step = directionAt(side);
+		const World::Cell cell =
+			world.probe(particle.x + step.x, particle.y + step.y);
+		if (cell == World::Cell::Free || cell == World::Cell::Void) {
+			world.keepAwake(index);
+			break;
+		}
+	}
+	return false;
 }
 
 void Liquid::step(World &world, std::size_t index,
-						  const StepContext &context) const {
-	if (!world.travel(index, context, _properties)) return;
+				  const StepContext &context) const {
+	if (!fallWithGravity(world, index, context)) return;
 	if (!context.hasDown) return;
-	const int down = _properties.gravityScale < 0.0f ? context.down + 4
-													 : context.down;
-	if (!world.isBlocked(world.particle(index), down)) return;
+	const int down = fallDirection(context);
+	Particle &particle = world.particle(index);
+	if (!world.isBlocked(particle, down)) return;
+	damp(particle, _properties.friction);
 	if (slideDiagonally(world, index, context, down)) return;
 	if (world.random().chance(1.0f - _properties.friction))
-		spread(world, index, context, down, _properties.fluidity);
+		flowSideways(world, index, down);
 }
 
 std::string_view Liquid::className() const noexcept {
@@ -142,26 +221,69 @@ std::string_view Liquid::className() const noexcept {
 Gas::Gas(const Properties &properties) : Substance(properties) {
 }
 
-// Gases fall "up": their gravity scale is negative, so the rules run against
-// the opposite direction.
+// Where the air would be as dense as this gas: H * ln(rho0 / rho), or the
+// height set in materials.json. Each particle aims at its own spot inside a
+// band of the configured thickness, so gases form a layer instead of a sheet.
+float Gas::bandHeight(const StepContext &context,
+					  const Particle	&particle) const noexcept {
+	float centre = 0.0f;
+	if (_properties.height >= 0.0f)
+		centre = _properties.height;
+	else if (_properties.density <= 0.0f)
+		centre = context.scaleHeight * 10.0f;
+	else if (_properties.density < context.airDensity)
+		centre = context.scaleHeight *
+				 std::log(context.airDensity / _properties.density);
+	const float spread = static_cast<float>(particle.shade) / 255.0f - 0.5f;
+	return std::max(0.0f, centre + spread * context.bandThickness);
+}
+
+// Banded gases are pushed toward their height above the ground like a
+// spring, capped at their buoyancy; gases without a band (fire) just rise.
 void Gas::step(World &world, std::size_t index,
-					   const StepContext &context) const {
+			   const StepContext &context) const {
+	Particle &particle = world.particle(index);
 	if (hasLifetime()) {
-		Particle &particle = world.particle(index);
 		particle.life -= context.dt;
 		if (particle.life <= 0.0f) {
 			world.remove(index);
 			return;
 		}
+		particle.shade = static_cast<std::uint8_t>(world.random().below(256));
 	}
-	if (!world.travel(index, context, _properties)) return;
-	if (!context.hasDown) return;
-	const int down = _properties.gravityScale < 0.0f ? context.down + 4
-													 : context.down;
-	if (driftSideways(world, index, context, down)) return;
-	if (!world.isBlocked(world.particle(index), down)) return;
-	if (slideDiagonally(world, index, context, down)) return;
-	spread(world, index, context, down, _properties.fluidity);
+	const bool banded =
+		context.hasDown && context.atmosphere && _properties.band;
+	float error = 0.0f;
+	int	  heading = fallDirection(context);
+	bool  alive = true;
+	if (banded) {
+		const float height = (particle.x + particle.offsetX) * context.upX +
+							 (particle.y + particle.offsetY) * context.upY -
+							 context.ground;
+		error = bandHeight(context, particle) - height;
+		const float limit =
+			context.gravity * std::max(std::abs(_properties.gravityScale), 0.05f);
+		const float push = std::clamp(error * context.stiffness, -limit, limit);
+		heading = error > 0.0f ? context.down + 4 : context.down;
+		alive = world.travel(index, context, _properties, context.upX * push,
+							 context.upY * push);
+	} else {
+		alive = fallWithGravity(world, index, context);
+	}
+	if (!alive) return;
+	if (!context.hasDown) {
+		if (world.random().chance(_properties.drift)) {
+			const Direction step =
+				directionAt(static_cast<int>(world.random().below(8)));
+			world.tryMove(index, step.x, step.y);
+		}
+		return;
+	}
+	if (driftSideways(world, index, context, context.down)) return;
+	if (banded && std::abs(error) < 1.0f) return;
+	if (!world.isBlocked(world.particle(index), heading)) return;
+	if (slideDiagonally(world, index, context, heading)) return;
+	spread(world, index, context, heading, _properties.fluidity);
 }
 
 raylib::Color Gas::colorOf(const Particle &particle) const {

@@ -16,8 +16,20 @@ struct Particle {
 	float		  temperature;
 	float		  life;
 	std::uint16_t material;
-	std::uint8_t  updated;
+	std::uint8_t  state;
 	std::uint8_t  shade;
+	std::uint8_t  still;
+
+	static constexpr std::uint8_t parityBit = 1u << 0;
+	static constexpr std::uint8_t flowBit = 1u << 1;
+
+	int	 flow() const noexcept { return (state & flowBit) ? -1 : 1; }
+	void setFlow(int direction) noexcept {
+		state = static_cast<std::uint8_t>(direction < 0 ? state | flowBit
+														: state & ~flowBit);
+	}
 };
+
+static_assert(sizeof(Particle) == 40);
 
 #endif // PARTICLE_HPP

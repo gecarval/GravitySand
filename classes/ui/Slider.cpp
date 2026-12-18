@@ -24,11 +24,13 @@ float Slider::valueAt(float mouseX) const noexcept {
 int Slider::decimals() const noexcept {
 	if (_step >= 1.0f) return 0;
 	if (_step >= 0.1f) return 1;
-	return 2;
+	if (_step >= 0.01f) return 2;
+	if (_step >= 0.001f) return 3;
+	return 4;
 }
 
 std::string Slider::formatValue(float value) const {
-	std::string		  text = TextFormat("%.3f", value);
+	std::string		  text = TextFormat("%.4f", value);
 	const std::size_t dot = text.find('.');
 	const std::size_t minLength = dot + 1 + decimals();
 	while (text.size() > minLength && text.back() == '0') text.pop_back();

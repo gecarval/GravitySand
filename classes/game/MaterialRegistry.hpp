@@ -25,7 +25,9 @@ class MaterialRegistry : public Object {
   private:
 	std::vector<std::unique_ptr<Substance>> _materials;
 
-	bool parse(const std::string &text, std::vector<std::string> &warnings);
+	static bool parseInto(const std::string						&text,
+						  std::vector<std::unique_ptr<Substance>> &materials,
+						  std::vector<std::string>				&warnings);
 
   public:
 	MaterialRegistry();
@@ -36,8 +38,11 @@ class MaterialRegistry : public Object {
 	~MaterialRegistry() noexcept override = default;
 
 	LoadResult load(const std::string &path);
+	LoadResult revert(const std::string &path);
+	bool	   save(const std::string &path, std::string &error) const;
 
 	const Substance &at(std::size_t index) const noexcept;
+	Substance		&edit(std::size_t index) noexcept;
 	std::size_t		size() const noexcept;
 	std::size_t		find(std::string_view name) const noexcept;
 

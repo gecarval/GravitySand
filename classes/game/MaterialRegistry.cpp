@@ -31,12 +31,13 @@ static constexpr const char *defaultMaterials = R"({
       "density": 2.6, "fluidity": 1, "friction": 0.6, "temperature": 1200 },
     { "name": "Fire", "class": "gas", "color": "#FFD040", "colorEnd": "#B01800",
       "shade": 0.1, "density": 0.0003, "gravityScale": -0.6, "drag": 2,
-      "drift": 0.4, "fluidity": 1, "life": [0.4, 1.2], "temperature": 800 },
+      "drift": 0.4, "fluidity": 1, "life": [0.4, 1.2], "temperature": 800,
+      "band": false },
     { "name": "Water vapour", "class": "gas", "color": "#C8D6E4",
       "shade": 0.05, "density": 0.0006, "gravityScale": -0.3, "drag": 3,
       "drift": 0.5, "fluidity": 2, "temperature": 110 },
     { "name": "Cloud", "class": "gas", "color": "#E6EAF0", "shade": 0.04,
-      "density": 0.0005, "gravityScale": -0.2, "drag": 4, "drift": 0.3,
+      "density": 0.0002, "gravityScale": -0.2, "drag": 4, "drift": 0.3,
       "fluidity": 2, "temperature": 0 }
   ]
 }
@@ -44,7 +45,7 @@ static constexpr const char *defaultMaterials = R"({
 
 MaterialRegistry::MaterialRegistry() {
 	std::vector<std::string> ignored;
-	parse(defaultMaterials, ignored);
+	parseInto(defaultMaterials, _materials, ignored);
 }
 
 std::string_view MaterialRegistry::defaults() noexcept {
@@ -142,7 +143,8 @@ class Reader {
 static const char *knownKeys[] = {
 	"name",		 "class",		 "color", "colorEnd", "shade",
 	"density",	 "gravityScale", "drag",  "restitution", "friction",
-	"fluidity",	 "drift",		 "rigid", "life",	 "temperature"};
+	"fluidity",	 "drift",		 "rigid", "life",	 "temperature",
+	"band",		 "height"};
 
 static std::unique_ptr<Substance> readMaterial(const Json &json,
 											  std::size_t index,
@@ -191,6 +193,8 @@ static std::unique_ptr<Substance> readMaterial(const Json &json,
 	reader.flag("rigid", properties.rigid);
 	reader.life(properties.lifeMin, properties.lifeMax);
 	reader.number("temperature", properties.temperature, -273.15f, 100000.0f);
+	reader.flag("band", properties.band);
+	reader.number("height", properties.height, -1.0f, 100000.0f);
 
 	switch (properties.kind) {
 	case Substance::Kind::Solid:
@@ -203,8 +207,9 @@ static std::unique_ptr<Substance> readMaterial(const Json &json,
 	return nullptr;
 }
 
-bool MaterialRegistry::parse(const std::string		  &text,
-							 std::vector<std::string> &warnings) {
+bool MaterialRegistry::parseInto(
+	const std::string &text, std::vector<std::unique_ptr<Substance>> &result,
+	std::vector<std::string> &warnings) {
 	Json json;
 	try {
 		json = Json::parse(text);
@@ -242,7 +247,7 @@ bool MaterialRegistry::parse(const std::string		  &text,
 		warnings.push_back("no usable materials");
 		return false;
 	}
-	_materials = std::move(materials);
+	result = std::move(materials);
 	return true;
 }
 
@@ -264,15 +269,120 @@ MaterialRegistry::LoadResult MaterialRegistry::load(const std::string &path) {
 	}
 	std::stringstream buffer;
 	buffer << file.rdbuf();
-	if (!parse(buffer.str(), result.warnings)) {
+	if (!parseInto(buffer.str(), _materials, result.warnings)) {
 		result.usedDefaults = true;
 		std::vector<std::string> ignored;
-		parse(defaultMaterials, ignored);
+		parseInto(defaultMaterials, _materials, ignored);
 	}
 	return result;
 }
 
+// Takes the numbers back from the file for materials it already has.
+// Adding, removing or reordering materials needs a restart, because the
+// particles in the world refer to materials by position.
+MaterialRegistry::LoadResult
+MaterialRegistry::revert(const std::string &path) {
+	LoadResult	  result;
+	std::ifstream file(path);
+	if (!file) {
+		result.warnings.push_back("can't read " + path);
+		return result;
+	}
+	std::stringstream buffer;
+	buffer << file.rdbuf();
+	std::vector<std::unique_ptr<Substance>> loaded;
+	if (!parseInto(buffer.str(), loaded, result.warnings)) return result;
+	for (const std::unique_ptr<Substance> &fresh : loaded) {
+		const std::size_t index = find(fresh->getName());
+		if (index == npos) {
+			result.warnings.push_back(fresh->getName() +
+									  ": new material, restart to use it");
+			continue;
+		}
+		if (fresh->getKind() != _materials[index]->getKind()) {
+			result.warnings.push_back(fresh->getName() +
+									  ": class changed, restart to use it");
+			continue;
+		}
+		_materials[index]->editProperties() = fresh->getProperties();
+	}
+	return result;
+}
+
+static std::string hexColor(raylib::Color color) {
+	char text[10];
+	if (color.a == 255)
+		std::snprintf(text, sizeof(text), "#%02X%02X%02X", color.r, color.g,
+					  color.b);
+	else
+		std::snprintf(text, sizeof(text), "#%02X%02X%02X%02X", color.r,
+					  color.g, color.b, color.a);
+	return text;
+}
+
+static const char *kindKey(Substance::Kind kind) {
+	switch (kind) {
+	case Substance::Kind::Solid:
+		return "solid";
+	case Substance::Kind::Liquid:
+		return "liquid";
+	case Substance::Kind::Gas:
+		return "gas";
+	}
+	return "solid";
+}
+
+static float rounded(float value) {
+	return std::round(value * 1e5f) / 1e5f;
+}
+
+bool MaterialRegistry::save(const std::string &path, std::string &error) const {
+	Json list = Json::array();
+	for (const std::unique_ptr<Substance> &material : _materials) {
+		const Substance::Properties &p = material->getProperties();
+		Json						 json = Json::object();
+		json["name"] = p.name;
+		json["class"] = kindKey(p.kind);
+		json["color"] = hexColor(p.color);
+		if (p.colorEnd != p.color) json["colorEnd"] = hexColor(p.colorEnd);
+		json["shade"] = rounded(p.shade);
+		json["density"] = rounded(p.density);
+		json["gravityScale"] = rounded(p.gravityScale);
+		json["drag"] = rounded(p.drag);
+		json["restitution"] = rounded(p.restitution);
+		json["friction"] = rounded(p.friction);
+		json["fluidity"] = p.fluidity;
+		json["drift"] = rounded(p.drift);
+		json["rigid"] = p.rigid;
+		if (p.lifeMax > 0.0f)
+			json["life"] = Json::array({rounded(p.lifeMin), rounded(p.lifeMax)});
+		json["temperature"] = rounded(p.temperature);
+		if (p.kind == Substance::Kind::Gas) {
+			json["band"] = p.band;
+			json["height"] = rounded(p.height);
+		}
+		list.push_back(json);
+	}
+	const std::string temporary = path + ".tmp";
+	{
+		std::ofstream out(temporary);
+		out << Json{{"materials", list}}.dump(2) << '\n';
+		if (!out) {
+			error = "can't write " + temporary;
+			return false;
+		}
+	}
+	std::error_code code;
+	std::filesystem::rename(temporary, path, code);
+	if (code) error = code.message();
+	return !code;
+}
+
 const Substance &MaterialRegistry::at(std::size_t index) const noexcept {
+	return *_materials[index];
+}
+
+Substance &MaterialRegistry::edit(std::size_t index) noexcept {
 	return *_materials[index];
 }
 

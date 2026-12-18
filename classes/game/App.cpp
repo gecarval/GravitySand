@@ -10,7 +10,6 @@ extern "C" gl::Proc glfwGetProcAddress(const char *name);
 
 App::App(raylib::Window &window)
 	: _window(window),
-	  _panel(_settings, _notes, _settingsPath, [this] { startWorld(); }),
 	  _mainMenu(_settings,
 				MainMenu::Actions{
 					[this] { startWorld(); },
@@ -18,29 +17,34 @@ App::App(raylib::Window &window)
 						_notes.push(Notifications::Level::Info,
 									"Loading worlds isn't available yet");
 					},
-					[this] { _panel.toggle(); }, [this] { _quit = true; }}),
+					[this] { _panel->toggle(); }, [this] { _quit = true; }}),
 	  _pauseMenu(PauseMenu::Actions{[this] { closePauseMenu(); },
-									[this] { _panel.toggle(); },
+									[this] { _panel->toggle(); },
 									[this] { goToMainMenu(); },
 									[this] { _quit = true; }}),
 	  _scene(Scene::MainMenu), _pauseOpen(false), _pausedBeforeMenu(false),
 	  _gpuCompute(gl::load(glfwGetProcAddress)), _quit(false) {
 	SetExitKey(KEY_NULL);
 	loadMaterials();
+	_panel = std::make_unique<SettingsPanel>(
+		_settings, _materials, _notes,
+		SettingsPanel::Files{_settingsPath, _materialsPath},
+		SettingsPanel::Actions{[this] { startWorld(); },
+							   [this] {
+								   if (_world) _world->wakeAll();
+							   }});
 	_palette = std::make_unique<MaterialPalette>(
 		_materials, [this] { return _brush.getMaterial(); },
 		[this](std::size_t index) { _brush.setMaterial(index); });
-	_panel.load(true);
-	_settings.addListener([this] {
-		applySettings();
-		if (_world) _world->wakeAll();
-	});
+	_panel->load(true);
+	_settings.addListener(
+		[this](const Settings::Entry *entry) { settingChanged(entry); });
 	applySettings();
 	goToMainMenu();
 }
 
 App::~App() noexcept {
-	if (!_panel.canAutosave()) return;
+	if (!_panel->canAutosave()) return;
 	std::string error;
 	if (!_settings.save(_settingsPath, error))
 		TraceLog(LOG_WARNING, "Settings not saved: %s", error.c_str());
@@ -48,9 +52,21 @@ App::~App() noexcept {
 
 App &App::applySettings() {
 	SetTargetFPS(static_cast<int>(_settings.render.fpsLimit));
-	_panel.setScale(_settings.render.uiScale);
+	_panel->setScale(_settings.render.uiScale);
 	_mainMenu.setScale(_settings.render.uiScale);
 	_pauseMenu.setScale(_settings.render.uiScale);
+	return *this;
+}
+
+// Physics changes wake every sleeping particle so they react at once;
+// render and UI changes leave the simulation alone.
+App &App::settingChanged(const Settings::Entry *entry) {
+	applySettings();
+	if (!_world) return *this;
+	const bool physics = entry == nullptr || entry->section == "time" ||
+						 entry->section == "gravity" ||
+						 entry->section == "atmosphere";
+	if (physics) _world->wakeAll();
 	return *this;
 }
 
@@ -105,7 +121,7 @@ App &App::startWorld() {
 	_camera.fitTo(_world->getStartArea());
 	_scene = Scene::Simulation;
 	_pauseOpen = false;
-	_panel.setWorldActive(true).setVisible(true);
+	_panel->setWorldActive(true).setVisible(true);
 	return *this;
 }
 
@@ -114,7 +130,7 @@ App &App::goToMainMenu() {
 	_world.reset();
 	_scene = Scene::MainMenu;
 	_pauseOpen = false;
-	_panel.setWorldActive(false).setVisible(false);
+	_panel->setWorldActive(false).setVisible(false);
 	_mainMenu.show();
 	return *this;
 }
@@ -140,7 +156,7 @@ App &App::handleShortcuts() {
 	if (_focus.isKeyboardCaptured()) return *this;
 	if (IsKeyPressed(KEY_F3))
 		_settings.debug.overlay = !_settings.debug.overlay;
-	if (IsKeyPressed(KEY_TAB)) _panel.toggle();
+	if (IsKeyPressed(KEY_TAB)) _panel->toggle();
 	if (_scene != Scene::Simulation) return *this;
 	if (IsKeyPressed(KEY_ESCAPE)) {
 		if (_pauseOpen)
@@ -157,7 +173,7 @@ App &App::handleShortcuts() {
 
 App &App::updateFrame() {
 	_notes.prune();
-	bool mouseOverUI = _panel.update(_focus);
+	bool mouseOverUI = _panel->update(_focus);
 	if (_scene == Scene::MainMenu) {
 		mouseOverUI = _mainMenu.update(_focus) || mouseOverUI;
 		handleShortcuts();
@@ -178,7 +194,7 @@ App &App::updateFrame() {
 		_brush.update(*_world, _camera, _settings, mouseOverUI, _notes);
 	World &world = *_world;
 	_clock.advance(GetFrameTime(), _settings.time,
-				   [&](float dt) { world.step(dt, _settings.gravity); });
+				   [&](float dt) { world.step(dt, _settings); });
 	return *this;
 }
 
@@ -201,7 +217,7 @@ App &App::drawFrame() {
 	} else {
 		_mainMenu.draw();
 	}
-	_panel.draw();
+	_panel->draw();
 	_notes.draw();
 	EndDrawing();
 	return *this;

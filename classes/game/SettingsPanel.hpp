@@ -4,6 +4,7 @@
 #include "Button.hpp"
 #include "FlexBox.hpp"
 #include "Focus.hpp"
+#include "MaterialRegistry.hpp"
 #include "Notifications.hpp"
 #include "Object.hpp"
 #include "Settings.hpp"
@@ -32,11 +33,24 @@ class SectionView {
 };
 
 class SettingsPanel : public Object {
+  public:
+	struct Files {
+		std::string settings;
+		std::string materials;
+	};
+
+	struct Actions {
+		std::function<void()> applyWorld;
+		std::function<void()> materialsChanged;
+	};
+
   private:
 	Settings				&_settings;
+	MaterialRegistry		&_materials;
 	Notifications			&_notes;
-	std::string				 _path;
-	std::function<void()>	 _onApplyWorld;
+	Files					 _files;
+	Actions					 _actions;
+	std::size_t				 _editedMaterial;
 	FlexBox					 _panel;
 	std::vector<FlexBox *>	 _pages;
 	std::vector<SectionView> _views;
@@ -53,13 +67,20 @@ class SettingsPanel : public Object {
 	SettingsPanel &buildPage(Settings::Section &section);
 	SettingsPanel &buildWorldExtras(FlexBox &page);
 	SettingsPanel &buildFileButtons();
+	SettingsPanel &buildMaterialsPage();
+	SettingsPanel &materialSlider(FlexBox &page, const std::string &label,
+								  float min, float max, float step,
+								  float Substance::Properties::*field);
+	SettingsPanel &materialToggle(FlexBox &page, const std::string &label,
+								  bool Substance::Properties::*field);
+	Substance::Properties &edited();
 	SettingsPanel &armOrApply();
 	SettingsPanel &disarmWhenExpired();
 
   public:
-	SettingsPanel(Settings &settings, Notifications &notes,
-				  const std::string			  &path,
-				  const std::function<void()> &onApplyWorld);
+	SettingsPanel(Settings &settings, MaterialRegistry &materials,
+				  Notifications &notes, const Files &files,
+				  const Actions &actions);
 	SettingsPanel(SettingsPanel &&other) = delete;
 	SettingsPanel(const SettingsPanel &other) = delete;
 	SettingsPanel &operator=(SettingsPanel &&other) = delete;

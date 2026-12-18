@@ -46,6 +46,11 @@ Settings::Settings() {
 		   0.1f);
 	number(timeSection, "maxStepsPerFrame", "Max ticks per frame",
 		   time.maxStepsPerFrame, 1, 32, 1);
+	toggle(timeSection, "particleSleep", "Resting particles sleep",
+		   time.particleSleep);
+	number(timeSection, "sleepTicks", "Sleep after (ticks at rest)",
+		   time.sleepTicks, 1, 250, 1)
+		.visible = [this] { return time.particleSleep; };
 
 	Section &worldSection = addSection("world", "World");
 	const auto isFixed = [this] {
@@ -92,7 +97,26 @@ Settings::Settings() {
 	number(gravitySection, "maxSpeed", "Max speed (cells per tick)",
 		   gravity.maxSpeed, 1, 32, 1);
 
+	Section &atmosphereSection = addSection("atmosphere", "Air");
+	toggle(atmosphereSection, "enabled", "Gases settle in height bands",
+		   atmosphere.enabled);
+	const auto hasAtmosphere = [this] { return atmosphere.enabled; };
+	number(atmosphereSection, "airDensity", "Air density at the ground",
+		   atmosphere.airDensity, 0.0001f, 0.01f, 0.0001f)
+		.visible = hasAtmosphere;
+	number(atmosphereSection, "scaleHeight", "Scale height (cells)",
+		   atmosphere.scaleHeight, 5, 500, 1)
+		.visible = hasAtmosphere;
+	number(atmosphereSection, "stiffness", "Pull toward the band",
+		   atmosphere.stiffness, 0.1f, 20, 0.1f)
+		.visible = hasAtmosphere;
+	number(atmosphereSection, "bandThickness", "Band thickness (cells)",
+		   atmosphere.bandThickness, 0, 200, 1)
+		.visible = hasAtmosphere;
+
 	Section &renderSection = addSection("render", "Render");
+	choice(renderSection, "mode", "Colour by", render.mode,
+		   {"Material", "Temperature", "Velocity", "Density", "Sleeping"});
 	number(renderSection, "fpsLimit", "FPS limit (0 = none)", render.fpsLimit,
 		   0, 360, 1);
 	number(renderSection, "uiScale", "UI scale", render.uiScale, 0.75f, 3,
@@ -134,6 +158,7 @@ Settings::Entry &Settings::number(Section &section, const std::string &key,
 								  const std::string &label, float &field,
 								  float min, float max, float step) {
 	Entry entry = makeEntry(Entry::Kind::Number, key, label);
+	entry.section = section.key;
 	entry.min = min;
 	entry.max = max;
 	entry.step = step;
@@ -146,6 +171,7 @@ Settings::Entry &Settings::number(Section &section, const std::string &key,
 Settings::Entry &Settings::toggle(Section &section, const std::string &key,
 								  const std::string &label, bool &field) {
 	Entry entry = makeEntry(Entry::Kind::Toggle, key, label);
+	entry.section = section.key;
 	entry.toggle = &field;
 	entry.defaultToggle = field;
 	section.entries.push_back(entry);
@@ -156,6 +182,7 @@ Settings::Entry &Settings::choice(Section &section, const std::string &key,
 								  const std::string &label, std::size_t &field,
 								  const std::vector<std::string> &options) {
 	Entry entry = makeEntry(Entry::Kind::Choice, key, label);
+	entry.section = section.key;
 	entry.options = options;
 	entry.choice = &field;
 	entry.defaultChoice = field;
@@ -163,8 +190,8 @@ Settings::Entry &Settings::choice(Section &section, const std::string &key,
 	return section.entries.back();
 }
 
-void Settings::notify() const {
-	for (const Listener &listener : _listeners) listener();
+void Settings::notify(const Entry *changed) const {
+	for (const Listener &listener : _listeners) listener(changed);
 }
 
 std::vector<Settings::Section> &Settings::getSections() noexcept {
@@ -198,19 +225,19 @@ static float snap(float value, float min, float max, float step) {
 
 Settings &Settings::setNumber(Entry &entry, float value) {
 	*entry.number = snap(value, entry.min, entry.max, entry.step);
-	notify();
+	notify(&entry);
 	return *this;
 }
 
 Settings &Settings::setToggle(Entry &entry, bool value) {
 	*entry.toggle = value;
-	notify();
+	notify(&entry);
 	return *this;
 }
 
 Settings &Settings::setChoice(Entry &entry, std::size_t value) {
 	if (value < entry.options.size()) *entry.choice = value;
-	notify();
+	notify(&entry);
 	return *this;
 }
 
@@ -220,7 +247,7 @@ Settings &Settings::reset(Section &section) {
 		if (entry.toggle) *entry.toggle = entry.defaultToggle;
 		if (entry.choice) *entry.choice = entry.defaultChoice;
 	}
-	notify();
+	notify(nullptr);
 	return *this;
 }
 
@@ -345,7 +372,7 @@ Settings::LoadResult Settings::load(const std::string &path) {
 		else
 			readSection(*section, values, result.warnings);
 	}
-	notify();
+	notify(nullptr);
 	return result;
 }
 

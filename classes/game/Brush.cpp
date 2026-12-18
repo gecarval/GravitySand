@@ -4,8 +4,8 @@
 #include <cmath>
 
 Brush::Brush() noexcept
-	: _material(0), _stroking(false), _warned(false),
-	  _last(raylib::Vector2::Zero()) {
+	: _material(0), _stroking(false), _warned(false), _picking(false),
+	  _last(raylib::Vector2::Zero()), _pickPress(raylib::Vector2::Zero()) {
 }
 
 bool Brush::isErasing() noexcept {
@@ -61,9 +61,29 @@ Brush &Brush::stamp(World &world, const Settings::Brush &brush,
 	return *this;
 }
 
+// A middle click (not a drag, which pans) takes the material under it.
+Brush &Brush::pickWithMiddleClick(const World			  &world,
+								  const CameraController &camera,
+								  bool					  mouseOverUI) {
+	if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE) && !mouseOverUI) {
+		_picking = true;
+		_pickPress = GetMousePosition();
+	}
+	if (!_picking || !IsMouseButtonReleased(MOUSE_BUTTON_MIDDLE)) return *this;
+	_picking = false;
+	if (_pickPress.Distance(GetMousePosition()) > _pickMaxDrag) return *this;
+	const raylib::Vector2 mouse = camera.toWorld(GetMousePosition());
+	const Particle		 *particle =
+		world.particleAt(static_cast<std::int32_t>(std::floor(mouse.x)),
+						 static_cast<std::int32_t>(std::floor(mouse.y)));
+	if (particle != nullptr) _material = particle->material;
+	return *this;
+}
+
 Brush &Brush::update(World &world, const CameraController &camera,
 					 Settings &settings, bool mouseOverUI,
 					 Notifications &notes) {
+	pickWithMiddleClick(world, camera, mouseOverUI);
 	if (!mouseOverUI) resizeWithWheel(settings);
 	const raylib::Vector2 mouse = camera.toWorld(GetMousePosition());
 	if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !mouseOverUI) {

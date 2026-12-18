@@ -1,5 +1,7 @@
 #include "Hud.hpp"
 
+#include "Heatmap.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -18,6 +20,7 @@ std::int64_t Hud::floorDiv(std::int64_t value, std::int64_t divisor) {
 
 const Hud &Hud::draw(const Frame &frame) const {
 	if (frame.settings.debug.overlay) drawOverlay(frame);
+	drawLegend(frame);
 	if (frame.settings.debug.statusBar) drawStatusBar(frame);
 	return *this;
 }
@@ -47,6 +50,8 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 				   stateText(frame).c_str()),
 		TextFormat("Particles %zu / %zu", frame.world.getParticleCount(),
 				   frame.world.getCapacity()),
+		TextFormat("Stepped %zu last tick (the rest sleep)",
+				   frame.world.getSteppedCount()),
 		TextFormat("Chunks %zu (%zu awake)%s", frame.world.getChunkCount(),
 				   frame.world.getAwakeChunkCount(),
 				   frame.world.isChunkLimitHit() ? ", limit reached" : ""),
@@ -127,6 +132,60 @@ const Hud &Hud::drawStatusBar(const Frame &frame) const {
 	DrawText(right.c_str(), static_cast<int>(screenWidth - width - _margin),
 			 textY, _fontSize,
 			 frame.clock.isPaused() ? warnColor : dimColor);
+	return *this;
+}
+
+// Colour bar for the debug render modes, bottom left.
+const Hud &Hud::drawLegend(const Frame &frame) const {
+	const auto mode =
+		static_cast<Settings::RenderMode>(frame.settings.render.mode);
+	if (mode == Settings::RenderMode::Material) return *this;
+	const char *title = "";
+	std::string low;
+	std::string high;
+	switch (mode) {
+	case Settings::RenderMode::Temperature:
+		title = "Temperature";
+		low = TextFormat("%.0f C", Heatmap::minTemperature);
+		high = TextFormat("%.0f C", Heatmap::maxTemperature);
+		break;
+	case Settings::RenderMode::Velocity:
+		title = "Speed";
+		low = "0";
+		high = TextFormat("%.0f cells/s", Heatmap::maxSpeed);
+		break;
+	case Settings::RenderMode::Density:
+		title = "Density (log)";
+		low = TextFormat("1e%.0f", Heatmap::minDensityLog);
+		high = TextFormat("1e%.0f", Heatmap::maxDensityLog);
+		break;
+	case Settings::RenderMode::Sleeping:
+		title = "Green: awake   Dark: asleep";
+		break;
+	case Settings::RenderMode::Material:
+		break;
+	}
+	constexpr float width = 220.0f;
+	constexpr float barHeightPx = 10.0f;
+	const float		bar = frame.settings.debug.statusBar ? barHeight : 0.0f;
+	const float		bottom = GetScreenHeight() - bar - _margin;
+	const raylib::Rectangle box(_margin, bottom - 52.0f, width + 2 * _margin,
+								52.0f);
+	DrawRectangleRec(box, panelColor);
+	DrawText(title, static_cast<int>(box.x + _margin),
+			 static_cast<int>(box.y + 6), _fontSize, textColor);
+	if (mode == Settings::RenderMode::Sleeping) return *this;
+	const float barY = box.y + 26.0f;
+	for (int i = 0; i < static_cast<int>(width); ++i)
+		DrawRectangle(static_cast<int>(box.x + _margin) + i,
+					  static_cast<int>(barY), 1, static_cast<int>(barHeightPx),
+					  Heatmap::sample(static_cast<float>(i) / width));
+	DrawText(low.c_str(), static_cast<int>(box.x + _margin),
+			 static_cast<int>(barY + barHeightPx + 2), 10, dimColor);
+	const int highWidth = MeasureText(high.c_str(), 10);
+	DrawText(high.c_str(),
+			 static_cast<int>(box.x + _margin + width) - highWidth,
+			 static_cast<int>(barY + barHeightPx + 2), 10, dimColor);
 	return *this;
 }
 

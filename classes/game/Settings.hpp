@@ -22,6 +22,8 @@ class Settings : public Object {
 		float tickRate = 60.0f;
 		float speed = 1.0f;
 		float maxStepsPerFrame = 8.0f;
+		bool  particleSleep = true;
+		float sleepTicks = 10.0f;
 	};
 
 	struct World {
@@ -52,7 +54,24 @@ class Settings : public Object {
 		float maxSpeed = 8.0f;
 	};
 
+	struct Atmosphere {
+		bool  enabled = true;
+		float airDensity = 0.0012f;
+		float scaleHeight = 50.0f;
+		float stiffness = 2.0f;
+		float bandThickness = 12.0f;
+	};
+
+	enum class RenderMode : std::size_t {
+		Material,
+		Temperature,
+		Velocity,
+		Density,
+		Sleeping
+	};
+
 	struct Render {
+		std::size_t mode = 0;
 		float fpsLimit = 120.0f;
 		float uiScale = 1.0f;
 		bool  worldBorder = true;
@@ -79,6 +98,7 @@ class Settings : public Object {
 		enum class Kind { Number, Toggle, Choice };
 
 		Kind					 kind = Kind::Number;
+		std::string				 section;
 		std::string				 key;
 		std::string				 label;
 		float					 min = 0.0f;
@@ -108,7 +128,7 @@ class Settings : public Object {
 		std::vector<std::string> warnings;
 	};
 
-	using Listener = std::function<void()>;
+	using Listener = std::function<void(const Entry *changed)>;
 
 	static constexpr std::size_t sideTop = 0;
 	static constexpr std::size_t sideBottom = 1;
@@ -117,8 +137,9 @@ class Settings : public Object {
 
 	Time	time;
 	World	world;
-	Gravity gravity;
-	Render	render;
+	Gravity	   gravity;
+	Atmosphere atmosphere;
+	Render	   render;
 	Brush	brush;
 	Debug	debug;
 
@@ -135,7 +156,7 @@ class Settings : public Object {
 	Entry	&choice(Section &section, const std::string &key,
 					const std::string &label, std::size_t &field,
 					const std::vector<std::string> &options);
-	void	 notify() const;
+	void	 notify(const Entry *changed) const;
 
   public:
 	Settings();

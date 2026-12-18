@@ -264,44 +264,57 @@ stripes.
 - ~60k particles cost about 10 ms per tick when most chunks are awake; M2's
   per-particle sleep should cut that.
 
-## M2: Material behaviour and density
+## M2: Material behaviour and density ✅
 
-**Tasks**
-- [ ] Solid: down → random diagonal → rest. `friction` sets the angle of
-      repose. Particles that haven't moved for N ticks sleep, and any change
-      next to them wakes them.
-- [ ] Liquid: down → diagonal → sideways up to `fluidity` cells. Keep a
-      per-particle flow direction so water doesn't jitter back and forth.
-- [ ] Gas: moves toward its height band (see "Atmosphere"), drifts sideways at
-      random, spreads away from its own kind, `life` runs out for Fire. Under
-      uniform gravity only, until M4 adds φ.
-- [ ] Snow: a powder solid with low density, slow fall and sideways drift.
-      Ice: a rigid solid like Stone.
-- [ ] Density swap: a heavier particle swaps with a lighter non-solid one
-      below it (sand sinks in water, water sinks under vapour). Swaps follow
-      density, never a hardcoded pair.
-- [ ] Fire flickers: colour comes from remaining life plus noise.
-- [ ] Checkerboard chunk update across threads (moved from M1), if M2's
-      sleep isn't enough.
+**Done**
+- [x] Particle sleep: a particle that hasn't changed cell for `sleepTicks`
+      (Time tab, default 10) is skipped by the scan. Any change in its 8
+      neighbours, a velocity, or a failed sink attempt wakes it. On top of the
+      chunk sleep from M1; a settled pool steps 0 particles per tick.
+- [x] Solid: down → random diagonal (chance 1 − friction) → rest. A grain that
+      fails to slide falls asleep until disturbed, so high friction (Snow 0.5)
+      holds steeper piles.
+- [x] Liquid: down → diagonal → sideways. A surface particle only moves
+      toward a drop it can see along its row (up to `fluidity × 64` cells
+      away, moving at most `fluidity` per tick); a particle with liquid or
+      solid on top is pressed into any free side cell. A stored flow
+      direction (one bit in the particle) keeps it from jittering. Pools
+      level to within one row and then sleep.
+- [x] Density: a heavier particle sinks into a lighter liquid or gas along
+      gravity, a lighter one rises into a heavier fluid against it; chance
+      `1 − lighter / heavier` per try, so equal densities never swap. Sand
+      sinks in water, floats on lava, vapour bubbles up through water.
+- [x] Gas height bands under uniform gravity ("Air" tab): the ground is the
+      99th-percentile height of everything that isn't gas; each banded gas is
+      pulled like a spring (capped at its buoyancy) toward
+      `H · ln(ρ0 / ρgas)` cells above it, or the `height` in materials.json,
+      spread over a band of configurable thickness. Vapour ≈ 35, Cloud ≈ 90
+      cells up with the defaults. Fire has `"band": false` and just rises.
+      No gravity: gases diffuse.
+- [x] Fire flickers (random shade every tick, colour by remaining life).
+- [x] Snow / Ice behaviour (already in M1).
 
-**UI/UX**: a Materials tab that shows each material's numbers as sliders, with
-live editing and "Save to materials.json". Render-mode dropdown: Material /
-Temperature heatmap / Velocity / Density / Sleeping. Pick tool (middle click)
-picks up the material under the cursor.
+**UI/UX**: Materials tab (pick a material; live sliders for density,
+gravity scale, drag, friction, bounce, drift, fluidity, band height, spawn
+temperature, colour variation; Rigid and Band toggles; Save to file / Revert
+to file). Render tab "Colour by": Material / Temperature / Velocity / Density
+/ Sleeping, with a legend bottom-left. Middle click picks the material under
+the cursor (a middle drag still pans). Overlay shows how many particles
+stepped last tick. Physics settings wake everything; render settings don't.
 
-**Edge cases**
-- Two liquids with equal density swapping forever. A swap needs a strictly
-  greater density plus a probability.
-- Liquid trapped in a one-cell gap jittering. Stop spreading after K failed
-  tries.
-- Water sliding forever along a perfectly flat floor. Velocity damping, then
-  sleep.
-- Gas in a sealed box: it should press against the ceiling and stay put, not
-  vanish or pile up wrong.
-- A sleeping sand pile under a removed support has to wake up. Wake the 8
-  neighbours on every change.
-- Fire with nothing near it: burns down its `life` and is gone. No
-  flammable materials yet.
+**Edge cases handled** (headless tests, ASan/UBSan): equal densities never
+swap; liquid in a one-cell gap rests; a pool on a flat floor levels and
+sleeps instead of shimmering (surface particles with an open side stay awake
+until level, because a drop far along the row doesn't wake them); sand on a
+water surface can't fall asleep before it sinks; gas in a sealed box packs
+against the ceiling and nothing is lost; fire with nothing near burns out;
+removing a support wakes the pile above through the neighbour wake.
+
+**Notes**
+- Revert to file updates materials by name; adding, removing or reordering
+  materials needs a new world (particles refer to materials by position).
+- The multithreaded chunk update isn't needed yet: a 10k-particle scene
+  steps in under 1 ms. It stays a candidate for M5.
 
 ## M3: Temperature and reactions
 
