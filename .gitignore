@@ -1,3 +1,5 @@
 **/*.o
 gravsim
 **/*.swp
+config/settings.json
+config/settings.json.tmp

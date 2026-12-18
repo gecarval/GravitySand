@@ -1,0 +1,382 @@
+#include "Settings.hpp"
+
+#include "json.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+
+using Json = nlohmann::json;
+
+static const std::vector<std::string> edgeNames = {"Wall", "Void", "Wrap"};
+static const int					  chunkSizes[] = {16, 32, 64, 128, 256};
+
+Settings::WorldMode Settings::World::getMode() const noexcept {
+	return static_cast<WorldMode>(mode);
+}
+
+Settings::Edge Settings::World::getEdge(std::size_t side) const noexcept {
+	const std::size_t edges[] = {edgeTop, edgeBottom, edgeLeft, edgeRight};
+	return static_cast<Edge>(edges[side]);
+}
+
+Settings::Preset Settings::World::getPreset() const noexcept {
+	return static_cast<Preset>(preset);
+}
+
+int Settings::World::getChunkCells() const noexcept {
+	return chunkSizes[std::min(chunkSize, std::size(chunkSizes) - 1)];
+}
+
+bool Settings::Entry::isVisible() const {
+	return !visible || visible();
+}
+
+Settings::Settings() {
+	Section &timeSection = addSection("time", "Time");
+	number(timeSection, "tickRate", "Ticks per second", time.tickRate, 10, 240,
+		   1);
+	number(timeSection, "speed", "Simulation speed", time.speed, 0.1f, 8,
+		   0.1f);
+	number(timeSection, "maxStepsPerFrame", "Max ticks per frame",
+		   time.maxStepsPerFrame, 1, 32, 1);
+
+	Section &worldSection = addSection("world", "World");
+	const auto isFixed = [this] {
+		return world.getMode() == WorldMode::Fixed;
+	};
+	const auto isInfinite = [this] {
+		return world.getMode() == WorldMode::Infinite;
+	};
+	choice(worldSection, "mode", "Mode", world.mode, {"Fixed", "Infinite"});
+	number(worldSection, "width", "Width (cells)", world.width, 64, 4096, 16)
+		.visible = isFixed;
+	number(worldSection, "height", "Height (cells)", world.height, 64, 4096, 16)
+		.visible = isFixed;
+	choice(worldSection, "edgeTop", "Top edge", world.edgeTop, edgeNames)
+		.visible = isFixed;
+	choice(worldSection, "edgeBottom", "Bottom edge", world.edgeBottom,
+		   edgeNames)
+		.visible = isFixed;
+	choice(worldSection, "edgeLeft", "Left edge", world.edgeLeft, edgeNames)
+		.visible = isFixed;
+	choice(worldSection, "edgeRight", "Right edge", world.edgeRight, edgeNames)
+		.visible = isFixed;
+	choice(worldSection, "chunkSize", "Chunk size (cells)", world.chunkSize,
+		   {"16", "32", "64", "128", "256"})
+		.visible = isInfinite;
+	number(worldSection, "maxChunks", "Chunk limit", world.maxChunks, 16,
+		   65536, 16)
+		.visible = isInfinite;
+	number(worldSection, "despawnDistance", "Despawn distance (cells)",
+		   world.despawnDistance, 256, 100000, 64)
+		.visible = isInfinite;
+	number(worldSection, "seed", "Seed", world.seed, 0, 9999999, 1);
+	choice(worldSection, "preset", "Starting preset", world.preset,
+		   {"Empty", "Flat ground", "Planet"});
+	number(worldSection, "presetParticles", "Preset particles",
+		   world.presetParticles, 0, 200000, 1000);
+
+	Section &gravitySection = addSection("gravity", "Gravity");
+	toggle(gravitySection, "uniform", "Uniform gravity", gravity.uniform);
+	number(gravitySection, "uniformStrength", "Uniform strength",
+		   gravity.uniformStrength, 0, 1000, 1);
+	number(gravitySection, "uniformAngle", "Uniform direction (deg, 90 = down)",
+		   gravity.uniformAngle, 0, 360, 1);
+	toggle(gravitySection, "nbody", "N-body gravity (Barnes-Hut)",
+		   gravity.nbody);
+	number(gravitySection, "G", "N-body strength (G)", gravity.G, -10000,
+		   10000, 1);
+
+	Section &renderSection = addSection("render", "Render");
+	number(renderSection, "fpsLimit", "FPS limit (0 = none)", render.fpsLimit,
+		   0, 360, 1);
+	number(renderSection, "uiScale", "UI scale", render.uiScale, 0.75f, 3,
+		   0.05f);
+	toggle(renderSection, "worldBorder", "World border", render.worldBorder);
+	toggle(renderSection, "quadTree", "Quadtree", render.quadTree);
+
+	Section &debugSection = addSection("debug", "Debug");
+	toggle(debugSection, "overlay", "Debug overlay (F3)", debug.overlay);
+	toggle(debugSection, "statusBar", "Status bar", debug.statusBar);
+}
+
+Settings::Section &Settings::addSection(const std::string &key,
+										const std::string &label) {
+	_sections.push_back(Section{key, label, {}});
+	return _sections.back();
+}
+
+static Settings::Entry makeEntry(Settings::Entry::Kind kind,
+							   const std::string &key,
+							   const std::string &label) {
+	Settings::Entry entry;
+	entry.kind = kind;
+	entry.key = key;
+	entry.label = label;
+	return entry;
+}
+
+Settings::Entry &Settings::number(Section &section, const std::string &key,
+								  const std::string &label, float &field,
+								  float min, float max, float step) {
+	Entry entry = makeEntry(Entry::Kind::Number, key, label);
+	entry.min = min;
+	entry.max = max;
+	entry.step = step;
+	entry.number = &field;
+	entry.defaultNumber = field;
+	section.entries.push_back(entry);
+	return section.entries.back();
+}
+
+Settings::Entry &Settings::toggle(Section &section, const std::string &key,
+								  const std::string &label, bool &field) {
+	Entry entry = makeEntry(Entry::Kind::Toggle, key, label);
+	entry.toggle = &field;
+	entry.defaultToggle = field;
+	section.entries.push_back(entry);
+	return section.entries.back();
+}
+
+Settings::Entry &Settings::choice(Section &section, const std::string &key,
+								  const std::string &label, std::size_t &field,
+								  const std::vector<std::string> &options) {
+	Entry entry = makeEntry(Entry::Kind::Choice, key, label);
+	entry.options = options;
+	entry.choice = &field;
+	entry.defaultChoice = field;
+	section.entries.push_back(entry);
+	return section.entries.back();
+}
+
+void Settings::notify() const {
+	for (const Listener &listener : _listeners) listener();
+}
+
+std::vector<Settings::Section> &Settings::getSections() noexcept {
+	return _sections;
+}
+
+const std::vector<Settings::Section> &Settings::getSections() const noexcept {
+	return _sections;
+}
+
+Settings::Section *Settings::findSection(std::string_view key) noexcept {
+	for (Section &section : _sections)
+		if (section.key == key) return &section;
+	return nullptr;
+}
+
+static float snap(float value, float min, float max, float step) {
+	if (!std::isfinite(value)) return min;
+	if (step >= 1.0f) value = std::round(value);
+	return std::clamp(value, min, max);
+}
+
+Settings &Settings::setNumber(Entry &entry, float value) {
+	*entry.number = snap(value, entry.min, entry.max, entry.step);
+	notify();
+	return *this;
+}
+
+Settings &Settings::setToggle(Entry &entry, bool value) {
+	*entry.toggle = value;
+	notify();
+	return *this;
+}
+
+Settings &Settings::setChoice(Entry &entry, std::size_t value) {
+	if (value < entry.options.size()) *entry.choice = value;
+	notify();
+	return *this;
+}
+
+Settings &Settings::reset(Section &section) {
+	for (Entry &entry : section.entries) {
+		if (entry.number) *entry.number = entry.defaultNumber;
+		if (entry.toggle) *entry.toggle = entry.defaultToggle;
+		if (entry.choice) *entry.choice = entry.defaultChoice;
+	}
+	notify();
+	return *this;
+}
+
+Settings &Settings::addListener(const Listener &listener) {
+	_listeners.push_back(listener);
+	return *this;
+}
+
+static std::string formatNumber(float value) {
+	char text[32];
+	std::snprintf(text, sizeof(text), "%g", static_cast<double>(value));
+	return text;
+}
+
+static bool isWhole(float step) {
+	return step >= 1.0f && std::floor(step) == step;
+}
+
+static void readNumber(Settings::Entry &entry, const Json &value,
+					   const std::string &name,
+					   std::vector<std::string> &warnings) {
+	if (!value.is_number()) {
+		warnings.push_back(name + ": expected a number, kept default");
+		return;
+	}
+	const float raw = value.get<float>();
+	const float fixed = snap(raw, entry.min, entry.max, entry.step);
+	if (fixed != raw && std::isfinite(raw) &&
+		(raw < entry.min || raw > entry.max))
+		warnings.push_back(name + ": " + formatNumber(raw) +
+						   " is out of range, clamped to " +
+						   formatNumber(fixed));
+	*entry.number = fixed;
+}
+
+static void readChoice(Settings::Entry &entry, const Json &value,
+					   const std::string &name,
+					   std::vector<std::string> &warnings) {
+	if (value.is_string()) {
+		const std::string text = value.get<std::string>();
+		const auto found =
+			std::find(entry.options.begin(), entry.options.end(), text);
+		if (found != entry.options.end()) {
+			*entry.choice =
+				static_cast<std::size_t>(found - entry.options.begin());
+			return;
+		}
+	} else if (value.is_number_unsigned() &&
+			   value.get<std::size_t>() < entry.options.size()) {
+		*entry.choice = value.get<std::size_t>();
+		return;
+	}
+	warnings.push_back(name + ": not one of the options, kept default");
+}
+
+static void readEntry(Settings::Entry &entry, const Json &value,
+					  const std::string			&name,
+					  std::vector<std::string> &warnings) {
+	switch (entry.kind) {
+	case Settings::Entry::Kind::Number:
+		readNumber(entry, value, name, warnings);
+		break;
+	case Settings::Entry::Kind::Toggle:
+		if (value.is_boolean())
+			*entry.toggle = value.get<bool>();
+		else
+			warnings.push_back(name + ": expected true or false, kept default");
+		break;
+	case Settings::Entry::Kind::Choice:
+		readChoice(entry, value, name, warnings);
+		break;
+	}
+}
+
+static Settings::Entry *findEntry(Settings::Section &section,
+								  const std::string &key) {
+	for (Settings::Entry &entry : section.entries)
+		if (entry.key == key) return &entry;
+	return nullptr;
+}
+
+static void readSection(Settings::Section &section, const Json &values,
+						std::vector<std::string> &warnings) {
+	if (!values.is_object()) {
+		warnings.push_back(section.key + ": expected an object, kept defaults");
+		return;
+	}
+	for (const auto &[key, value] : values.items()) {
+		const std::string name = section.key + "." + key;
+		Settings::Entry	 *entry = findEntry(section, key);
+		if (entry == nullptr)
+			warnings.push_back(name + ": unknown setting, ignored");
+		else
+			readEntry(*entry, value, name, warnings);
+	}
+}
+
+// Only the entries in the file change; a missing or broken file leaves the
+// defaults in place and the caller decides whether to warn.
+Settings::LoadResult Settings::load(const std::string &path) {
+	LoadResult	  result;
+	std::ifstream file(path);
+	if (!file) return result;
+	result.found = true;
+	Json json;
+	try {
+		json = Json::parse(file);
+	} catch (const Json::parse_error &error) {
+		result.warnings.push_back(std::string("not valid JSON: ") +
+								  error.what());
+		return result;
+	}
+	if (!json.is_object()) {
+		result.warnings.push_back("expected a JSON object at the top level");
+		return result;
+	}
+	result.parsed = true;
+	for (const auto &[key, values] : json.items()) {
+		Section *section = findSection(key);
+		if (section == nullptr)
+			result.warnings.push_back(key + ": unknown section, ignored");
+		else
+			readSection(*section, values, result.warnings);
+	}
+	notify();
+	return result;
+}
+
+static Json writeEntry(const Settings::Entry &entry) {
+	switch (entry.kind) {
+	case Settings::Entry::Kind::Number:
+		if (isWhole(entry.step))
+			return static_cast<long long>(std::lround(*entry.number));
+		return *entry.number;
+	case Settings::Entry::Kind::Toggle:
+		return *entry.toggle;
+	case Settings::Entry::Kind::Choice:
+		return entry.options[*entry.choice];
+	}
+	return nullptr;
+}
+
+// Written to a temporary file first so a crash mid-write never leaves a
+// half-written settings file behind.
+bool Settings::save(const std::string &path, std::string &error) const {
+	Json json = Json::object();
+	for (const Section &section : _sections) {
+		Json &values = json[section.key] = Json::object();
+		for (const Entry &entry : section.entries)
+			values[entry.key] = writeEntry(entry);
+	}
+	const std::filesystem::path target(path);
+	const std::filesystem::path temporary = target.string() + ".tmp";
+	std::error_code				code;
+	if (target.has_parent_path())
+		std::filesystem::create_directories(target.parent_path(), code);
+	{
+		std::ofstream file(temporary);
+		if (!file) {
+			error = "cannot write " + temporary.string();
+			return false;
+		}
+		file << json.dump(2) << '\n';
+		if (!file) {
+			error = "write to " + temporary.string() + " failed";
+			return false;
+		}
+	}
+	std::filesystem::rename(temporary, target, code);
+	if (code) {
+		error = code.message();
+		return false;
+	}
+	return true;
+}
+
+std::string_view Settings::className() const noexcept {
+	return "Settings";
+}

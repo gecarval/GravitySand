@@ -9,7 +9,7 @@ Gravity::Gravity(const double_t &G) : gravity(G) {
 Gravity::~Gravity() {
 }
 
-void Gravity::attract(std::deque<Particle> &p) {
+void Gravity::attract(std::vector<Particle> &p) {
 	if (this->gravity == 0.0) return;
 	for (auto p1 = p.begin(); p1 != p.end(); ++p1) {
 		for (auto p2 = p1; p2 != p.end(); ++p2) {

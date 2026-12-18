@@ -1,0 +1,52 @@
+#ifndef HUD_HPP
+#define HUD_HPP
+
+#include "CameraController.hpp"
+#include "Object.hpp"
+#include "Settings.hpp"
+#include "SimClock.hpp"
+#include "World.hpp"
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+// Debug overlay (top right) and status bar (bottom) drawn over the world.
+class Hud : public Object {
+  public:
+	struct Frame {
+		const World			   &world;
+		const SimClock		   &clock;
+		const CameraController &camera;
+		const Settings		   &settings;
+		bool					gpuCompute;
+	};
+
+	static constexpr float barHeight = 24.0f;
+
+  private:
+	static constexpr int   _fontSize = 14;
+	static constexpr float _margin = 10.0f;
+	static constexpr float _lineGap = 4.0f;
+
+	std::string pointerText(const Frame &frame) const;
+	std::string stateText(const Frame &frame) const;
+	const Hud  &drawOverlay(const Frame &frame) const;
+	const Hud  &drawStatusBar(const Frame &frame) const;
+
+  public:
+	Hud() = default;
+	Hud(Hud &&other) noexcept = default;
+	Hud(const Hud &other) = default;
+	Hud &operator=(Hud &&other) noexcept = default;
+	Hud &operator=(const Hud &other) = default;
+	~Hud() noexcept override = default;
+
+	const Hud &draw(const Frame &frame) const;
+
+	static std::int64_t floorDiv(std::int64_t value, std::int64_t divisor);
+
+	std::string_view className() const noexcept override;
+};
+
+#endif // HUD_HPP

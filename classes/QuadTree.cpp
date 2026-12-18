@@ -20,11 +20,9 @@ QuadTree::QuadTree(QuadTree *parent, const raylib::Rectangle &quad,
 QuadTree::~QuadTree() {
 }
 
-void QuadTree::build(std::deque<Particle> &p) {
-	const raylib::Vector2 pos = raylib::Vector2(this->min.x, this->min.y);
-	const float			  width = std::abs(this->max.x) + std::abs(this->min.x);
-	const float height = std::abs(this->max.y) + std::abs(this->min.y);
-	this->quad = raylib::Rectangle(pos.x, pos.y, width + 1, height + 1);
+void QuadTree::build(std::vector<Particle>	&p,
+					 const raylib::Rectangle &bounds) {
+	this->quad = bounds;
 	for (Particle &particle : p) this->insert(&particle);
 	this->calcCenterOfMass();
 }
@@ -103,23 +101,22 @@ void QuadTree::clear(void) {
 	this->se = nullptr;
 }
 
-void QuadTree::renderQuads(const raylib::Camera2D &camera) {
+void QuadTree::renderQuads(float pixel) const {
 	if (this->isDivided()) {
-		this->nw->renderQuads(camera);
-		this->ne->renderQuads(camera);
-		this->sw->renderQuads(camera);
-		this->se->renderQuads(camera);
+		this->nw->renderQuads(pixel);
+		this->ne->renderQuads(pixel);
+		this->sw->renderQuads(pixel);
+		this->se->renderQuads(pixel);
 		if (this->level < 2)
-			DrawCircleV(this->massCenter, 8, RED);
+			DrawCircleV(this->massCenter, 4 * pixel, RED);
 		else if (this->level < 4)
-			DrawCircleV(this->massCenter, 6, ORANGE);
+			DrawCircleV(this->massCenter, 3 * pixel, ORANGE);
 		else
-			DrawCircleV(this->massCenter, 4, YELLOW);
+			DrawCircleV(this->massCenter, 2 * pixel, YELLOW);
 		return;
 	}
-	const float lineThickness = 1.0f;
-	DrawRectangleLinesEx(this->quad, lineThickness, RAYWHITE);
-	DrawCircleV(this->massCenter, 2, GREEN);
+	DrawRectangleLinesEx(this->quad, pixel, Fade(RAYWHITE, 0.4f));
+	if (this->totalMass > 0.0) DrawCircleV(this->massCenter, pixel, GREEN);
 }
 
 void QuadTree::calcCenterOfMass(void) {

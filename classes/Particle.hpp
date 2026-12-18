@@ -7,7 +7,7 @@
 #include <cmath>
 #include <iterator>
 
-inline constexpr int PART_SIZE = 2;
+inline constexpr int PART_SIZE = 1;
 
 class Particle {
   private:
@@ -27,12 +27,8 @@ class Particle {
 	Particle();
 	Particle(const int &type);
 	Particle(const int &type, const raylib::Vector2 &pos);
-	Particle &operator=(const Particle &other);
-	~Particle();
-	void update(void);
+	void update(float dt);
 	void render(void) const;
-	void renderAt(const raylib::Camera2D &c,
-				  const raylib::Vector2	 &windowSize) const;
 	void intersect(const Particle &other) const;
 	void attract(Particle &other, const double_t &G);
 	void attract(const raylib::Vector2 &v, const double_t &m,

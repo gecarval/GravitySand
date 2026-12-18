@@ -1,0 +1,153 @@
+#ifndef SETTINGS_HPP
+#define SETTINGS_HPP
+
+#include "Object.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Every setting is a plain field read directly by the simulation, plus an
+// Entry that gives it a range, a default, a label and listeners. The panel,
+// the JSON file and "Reset to defaults" are all generated from the entries.
+class Settings : public Object {
+  public:
+	enum class WorldMode : std::size_t { Fixed, Infinite };
+	enum class Edge : std::size_t { Wall, Void, Wrap };
+	enum class Preset : std::size_t { Empty, FlatGround, Planet };
+
+	struct Time {
+		float tickRate = 60.0f;
+		float speed = 1.0f;
+		float maxStepsPerFrame = 8.0f;
+	};
+
+	struct World {
+		std::size_t mode = 0;
+		float		width = 640.0f;
+		float		height = 360.0f;
+		std::size_t edgeTop = 0;
+		std::size_t edgeBottom = 0;
+		std::size_t edgeLeft = 0;
+		std::size_t edgeRight = 0;
+		std::size_t chunkSize = 2;
+		float		maxChunks = 4096.0f;
+		float		despawnDistance = 4096.0f;
+		float		seed = 1337.0f;
+		std::size_t preset = 2;
+		float		presetParticles = 20000.0f;
+
+		WorldMode	getMode() const noexcept;
+		Edge		getEdge(std::size_t side) const noexcept;
+		Preset		getPreset() const noexcept;
+		int			getChunkCells() const noexcept;
+	};
+
+	struct Gravity {
+		bool  uniform = true;
+		float uniformStrength = 50.0f;
+		float uniformAngle = 90.0f;
+		bool  nbody = false;
+		float G = 30.0f;
+	};
+
+	struct Render {
+		float fpsLimit = 120.0f;
+		float uiScale = 1.0f;
+		bool  worldBorder = true;
+		bool  quadTree = false;
+	};
+
+	struct Debug {
+		bool overlay = true;
+		bool statusBar = true;
+	};
+
+	struct Entry {
+		enum class Kind { Number, Toggle, Choice };
+
+		Kind					 kind = Kind::Number;
+		std::string				 key;
+		std::string				 label;
+		float					 min = 0.0f;
+		float					 max = 0.0f;
+		float					 step = 0.0f;
+		std::vector<std::string> options;
+		float					*number = nullptr;
+		bool					*toggle = nullptr;
+		std::size_t				*choice = nullptr;
+		float					 defaultNumber = 0.0f;
+		bool					 defaultToggle = false;
+		std::size_t				 defaultChoice = 0;
+		std::function<bool()>	 visible;
+
+		bool isVisible() const;
+	};
+
+	struct Section {
+		std::string		   key;
+		std::string		   label;
+		std::vector<Entry> entries;
+	};
+
+	struct LoadResult {
+		bool					 found = false;
+		bool					 parsed = false;
+		std::vector<std::string> warnings;
+	};
+
+	using Listener = std::function<void()>;
+
+	static constexpr std::size_t sideTop = 0;
+	static constexpr std::size_t sideBottom = 1;
+	static constexpr std::size_t sideLeft = 2;
+	static constexpr std::size_t sideRight = 3;
+
+	Time	time;
+	World	world;
+	Gravity gravity;
+	Render	render;
+	Debug	debug;
+
+  private:
+	std::vector<Section>  _sections;
+	std::vector<Listener> _listeners;
+
+	Section &addSection(const std::string &key, const std::string &label);
+	Entry	&number(Section &section, const std::string &key,
+					const std::string &label, float &field, float min,
+					float max, float step);
+	Entry	&toggle(Section &section, const std::string &key,
+					const std::string &label, bool &field);
+	Entry	&choice(Section &section, const std::string &key,
+					const std::string &label, std::size_t &field,
+					const std::vector<std::string> &options);
+	void	 notify() const;
+
+  public:
+	Settings();
+	Settings(Settings &&other) = delete;
+	Settings(const Settings &other) = delete;
+	Settings &operator=(Settings &&other) = delete;
+	Settings &operator=(const Settings &other) = delete;
+	~Settings() noexcept override = default;
+
+	std::vector<Section>	   &getSections() noexcept;
+	const std::vector<Section> &getSections() const noexcept;
+	Section					   *findSection(std::string_view key) noexcept;
+
+	Settings &setNumber(Entry &entry, float value);
+	Settings &setToggle(Entry &entry, bool value);
+	Settings &setChoice(Entry &entry, std::size_t value);
+	Settings &reset(Section &section);
+	Settings &addListener(const Listener &listener);
+
+	LoadResult load(const std::string &path);
+	bool	   save(const std::string &path, std::string &error) const;
+
+	std::string_view className() const noexcept override;
+};
+
+#endif // SETTINGS_HPP

@@ -4,7 +4,7 @@
 #include "../classes/Particle.hpp"
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <vector>
 
 inline constexpr std::size_t MAX_CAPACITY = 6;
 
@@ -44,8 +44,9 @@ class QuadTree {
 			 const uint8_t &sector);
 	void				   clear(void);
 	void				   insert(Particle *p);
-	void				   build(std::deque<Particle> &p);
-	void				   renderQuads(const raylib::Camera2D &c);
+	void				   build(std::vector<Particle>	&p,
+								 const raylib::Rectangle &bounds);
+	void				   renderQuads(float pixel) const;
 	void				   setTotalMass(const double_t &m);
 	const double_t		  &getTotalMass(void) const;
 	void				   setMassCenter(const raylib::Vector2 &v);

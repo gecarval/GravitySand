@@ -28,24 +28,9 @@ Particle::Particle(const int &new_type, const raylib::Vector2 &new_pos)
 	this->pos = new_pos;
 }
 
-Particle &Particle::operator=(const Particle &other) {
-	if (this != &other) {
-		this->type = other.type;
-		this->mass = other.mass;
-		this->color = other.color;
-		this->density = other.density;
-		this->fluidity = other.fluidity;
-		this->tempConductivity = other.tempConductivity;
-	}
-	return (*this);
-}
-
-Particle::~Particle() {
-}
-
-void Particle::update(void) {
-	this->vel += this->acel * GetFrameTime();
-	this->pos += this->vel * GetFrameTime();
+void Particle::update(float dt) {
+	this->vel += this->acel * dt;
+	this->pos += this->vel * dt;
 	this->size.x = this->pos.x;
 	this->size.y = this->pos.y;
 	this->acel = raylib::Vector2();
@@ -53,19 +38,6 @@ void Particle::update(void) {
 
 void Particle::render(void) const {
 	DrawRectangleRec(this->size, this->color);
-}
-
-// Draw Relative to the camera2D target Vector2D
-void Particle::renderAt(const raylib::Camera2D &c,
-						const raylib::Vector2  &windowSize) const {
-	const raylib::Rectangle camrec =
-		raylib::Rectangle(0, 0, windowSize.x, windowSize.y);
-	const float posX = (this->size.x - c.target.x) * c.zoom + c.offset.x;
-	const float posY = (c.target.y - this->size.y) * c.zoom + c.offset.y;
-	const float width = this->size.width * c.zoom;
-	const float height = this->size.height * c.zoom;
-	const raylib::Rectangle rec = raylib::Rectangle(posX, posY, width, height);
-	if (CheckCollisionRecs(rec, camrec)) DrawRectangleRec(rec, this->color);
 }
 
 void Particle::attract(Particle &other, const double_t &G) {
