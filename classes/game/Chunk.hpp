@@ -1,0 +1,37 @@
+#ifndef CHUNK_HPP
+#define CHUNK_HPP
+
+#include "raylib.h"
+
+#include <cstdint>
+#include <vector>
+
+// A square block of cells. Each cell holds a particle index or -1. The chunk
+// also keeps the pixels and texture it is drawn with.
+struct Chunk {
+	std::int32_t			  chunkX;
+	std::int32_t			  chunkY;
+	std::vector<std::int32_t> cells;
+	std::vector<Color>		  pixels;
+	Texture2D				  texture;
+	std::int32_t			  count;
+	int						  awake;
+	int						  emptyTicks;
+	bool					  changed;
+	bool					  active;
+	bool					  pixelsDirty;
+
+	Chunk(std::int32_t x, std::int32_t y, int size)
+		: chunkX(x), chunkY(y),
+		  cells(static_cast<std::size_t>(size) * size, -1), texture(),
+		  count(0), awake(0), emptyTicks(0), changed(false), active(false),
+		  pixelsDirty(true) {
+	}
+	Chunk(const Chunk &other) = delete;
+	Chunk &operator=(const Chunk &other) = delete;
+	~Chunk() {
+		if (texture.id != 0) UnloadTexture(texture);
+	}
+};
+
+#endif // CHUNK_HPP

@@ -1,0 +1,49 @@
+#ifndef MATERIALREGISTRY_HPP
+#define MATERIALREGISTRY_HPP
+
+#include "Substance.hpp"
+#include "Object.hpp"
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The materials of a run, read from materials.json. A missing file is
+// written out from the built-in defaults so there is always one to edit.
+class MaterialRegistry : public Object {
+  public:
+	struct LoadResult {
+		bool					 created = false;
+		bool					 usedDefaults = false;
+		std::vector<std::string> warnings;
+	};
+
+	static constexpr std::size_t npos = static_cast<std::size_t>(-1);
+
+  private:
+	std::vector<std::unique_ptr<Substance>> _materials;
+
+	bool parse(const std::string &text, std::vector<std::string> &warnings);
+
+  public:
+	MaterialRegistry();
+	MaterialRegistry(MaterialRegistry &&other) noexcept = default;
+	MaterialRegistry(const MaterialRegistry &other) = delete;
+	MaterialRegistry &operator=(MaterialRegistry &&other) noexcept = default;
+	MaterialRegistry &operator=(const MaterialRegistry &other) = delete;
+	~MaterialRegistry() noexcept override = default;
+
+	LoadResult load(const std::string &path);
+
+	const Substance &at(std::size_t index) const noexcept;
+	std::size_t		size() const noexcept;
+	std::size_t		find(std::string_view name) const noexcept;
+
+	static std::string_view defaults() noexcept;
+
+	std::string_view className() const noexcept override;
+};
+
+#endif // MATERIALREGISTRY_HPP

@@ -36,8 +36,8 @@ class Settings : public Object {
 		float		maxChunks = 4096.0f;
 		float		despawnDistance = 4096.0f;
 		float		seed = 1337.0f;
-		std::size_t preset = 2;
-		float		presetParticles = 20000.0f;
+		std::size_t preset = 1;
+		float		maxParticles = 1000000.0f;
 
 		WorldMode	getMode() const noexcept;
 		Edge		getEdge(std::size_t side) const noexcept;
@@ -49,15 +49,25 @@ class Settings : public Object {
 		bool  uniform = true;
 		float uniformStrength = 50.0f;
 		float uniformAngle = 90.0f;
-		bool  nbody = false;
-		float G = 30.0f;
+		float maxSpeed = 8.0f;
 	};
 
 	struct Render {
 		float fpsLimit = 120.0f;
 		float uiScale = 1.0f;
 		bool  worldBorder = true;
-		bool  quadTree = false;
+		bool  chunkBorders = false;
+	};
+
+	enum class BrushShape : std::size_t { Circle, Square };
+
+	struct Brush {
+		float		radius = 4.0f;
+		std::size_t shape = 0;
+		float		density = 0.5f;
+		bool		replace = false;
+
+		BrushShape getShape() const noexcept;
 	};
 
 	struct Debug {
@@ -109,6 +119,7 @@ class Settings : public Object {
 	World	world;
 	Gravity gravity;
 	Render	render;
+	Brush	brush;
 	Debug	debug;
 
   private:
@@ -137,6 +148,7 @@ class Settings : public Object {
 	std::vector<Section>	   &getSections() noexcept;
 	const std::vector<Section> &getSections() const noexcept;
 	Section					   *findSection(std::string_view key) noexcept;
+	Entry *findEntry(std::string_view section, std::string_view key) noexcept;
 
 	Settings &setNumber(Entry &entry, float value);
 	Settings &setToggle(Entry &entry, bool value);

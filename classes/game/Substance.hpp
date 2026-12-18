@@ -1,0 +1,132 @@
+#ifndef SUBSTANCE_HPP
+#define SUBSTANCE_HPP
+
+#include "Color.hpp"
+#include "Object.hpp"
+#include "Particle.hpp"
+#include "Random.hpp"
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+
+class World;
+
+// The eight neighbour directions, clockwise from +x. With y pointing down,
+// index 2 is "down" on screen.
+struct Direction {
+	int x;
+	int y;
+};
+
+inline constexpr std::array<Direction, 8> directions = {{
+	{1, 0},
+	{1, 1},
+	{0, 1},
+	{-1, 1},
+	{-1, 0},
+	{-1, -1},
+	{0, -1},
+	{1, -1},
+}};
+
+constexpr Direction directionAt(int index) noexcept {
+	return directions[static_cast<std::size_t>(((index % 8) + 8) % 8)];
+}
+
+struct StepContext {
+	float dt;
+	float gravityX;
+	float gravityY;
+	int	  down;
+	bool  hasDown;
+	int	  maxCells;
+};
+
+class Substance : public Object {
+  public:
+	enum class Kind { Solid, Liquid, Gas };
+
+	struct Properties {
+		std::string	  name;
+		Kind		  kind = Kind::Solid;
+		raylib::Color color = WHITE;
+		raylib::Color colorEnd = WHITE;
+		float		  shade = 0.08f;
+		float		  density = 1.0f;
+		float		  gravityScale = 1.0f;
+		float		  drag = 0.0f;
+		float		  restitution = 0.0f;
+		float		  friction = 0.1f;
+		int			  fluidity = 0;
+		float		  drift = 0.0f;
+		bool		  rigid = false;
+		float		  lifeMin = -1.0f;
+		float		  lifeMax = -1.0f;
+		float		  temperature = 20.0f;
+	};
+
+  protected:
+	Properties _properties;
+
+	bool spread(World &world, std::size_t index, const StepContext &context,
+				int down, int distance) const;
+	bool slideDiagonally(World &world, std::size_t index,
+						 const StepContext &context, int down) const;
+	bool driftSideways(World &world, std::size_t index,
+					   const StepContext &context, int down) const;
+
+  public:
+	explicit Substance(const Properties &properties);
+	Substance(Substance &&other) noexcept = default;
+	Substance(const Substance &other) = default;
+	Substance &operator=(Substance &&other) noexcept = default;
+	Substance &operator=(const Substance &other) = default;
+	~Substance() noexcept override = default;
+
+	virtual void step(World &world, std::size_t index,
+					  const StepContext &context) const = 0;
+	virtual raylib::Color colorOf(const Particle &particle) const;
+
+	const Properties &getProperties() const noexcept;
+	const std::string &getName() const noexcept;
+	Kind			  getKind() const noexcept;
+	float			  spawnLife(Random &random) const noexcept;
+	bool			  hasLifetime() const noexcept;
+
+	std::string_view className() const noexcept override;
+};
+
+class Solid : public Substance {
+  public:
+	explicit Solid(const Properties &properties);
+
+	void step(World &world, std::size_t index,
+			  const StepContext &context) const override;
+
+	std::string_view className() const noexcept override;
+};
+
+class Liquid : public Substance {
+  public:
+	explicit Liquid(const Properties &properties);
+
+	void step(World &world, std::size_t index,
+			  const StepContext &context) const override;
+
+	std::string_view className() const noexcept override;
+};
+
+class Gas : public Substance {
+  public:
+	explicit Gas(const Properties &properties);
+
+	void		  step(World &world, std::size_t index,
+					   const StepContext &context) const override;
+	raylib::Color colorOf(const Particle &particle) const override;
+
+	std::string_view className() const noexcept override;
+};
+
+#endif // SUBSTANCE_HPP

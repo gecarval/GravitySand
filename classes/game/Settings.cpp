@@ -26,6 +26,10 @@ Settings::Preset Settings::World::getPreset() const noexcept {
 	return static_cast<Preset>(preset);
 }
 
+Settings::BrushShape Settings::Brush::getShape() const noexcept {
+	return static_cast<BrushShape>(shape);
+}
+
 int Settings::World::getChunkCells() const noexcept {
 	return chunkSizes[std::min(chunkSize, std::size(chunkSizes) - 1)];
 }
@@ -76,8 +80,8 @@ Settings::Settings() {
 	number(worldSection, "seed", "Seed", world.seed, 0, 9999999, 1);
 	choice(worldSection, "preset", "Starting preset", world.preset,
 		   {"Empty", "Flat ground", "Planet"});
-	number(worldSection, "presetParticles", "Preset particles",
-		   world.presetParticles, 0, 200000, 1000);
+	number(worldSection, "maxParticles", "Particle limit", world.maxParticles,
+		   10000, 4000000, 10000);
 
 	Section &gravitySection = addSection("gravity", "Gravity");
 	toggle(gravitySection, "uniform", "Uniform gravity", gravity.uniform);
@@ -85,10 +89,8 @@ Settings::Settings() {
 		   gravity.uniformStrength, 0, 1000, 1);
 	number(gravitySection, "uniformAngle", "Uniform direction (deg, 90 = down)",
 		   gravity.uniformAngle, 0, 360, 1);
-	toggle(gravitySection, "nbody", "N-body gravity (Barnes-Hut)",
-		   gravity.nbody);
-	number(gravitySection, "G", "N-body strength (G)", gravity.G, -10000,
-		   10000, 1);
+	number(gravitySection, "maxSpeed", "Max speed (cells per tick)",
+		   gravity.maxSpeed, 1, 32, 1);
 
 	Section &renderSection = addSection("render", "Render");
 	number(renderSection, "fpsLimit", "FPS limit (0 = none)", render.fpsLimit,
@@ -96,7 +98,16 @@ Settings::Settings() {
 	number(renderSection, "uiScale", "UI scale", render.uiScale, 0.75f, 3,
 		   0.05f);
 	toggle(renderSection, "worldBorder", "World border", render.worldBorder);
-	toggle(renderSection, "quadTree", "Quadtree", render.quadTree);
+	toggle(renderSection, "chunkBorders", "Chunk borders (awake in green)",
+		   render.chunkBorders);
+
+	Section &brushSection = addSection("brush", "Brush");
+	number(brushSection, "radius", "Radius (Ctrl + wheel)", brush.radius, 0.5f,
+		   64, 0.5f);
+	choice(brushSection, "shape", "Shape", brush.shape, {"Circle", "Square"});
+	number(brushSection, "density", "Spray density", brush.density, 0.01f, 1,
+		   0.01f);
+	toggle(brushSection, "replace", "Paint over particles", brush.replace);
 
 	Section &debugSection = addSection("debug", "Debug");
 	toggle(debugSection, "overlay", "Debug overlay (F3)", debug.overlay);
@@ -167,6 +178,15 @@ const std::vector<Settings::Section> &Settings::getSections() const noexcept {
 Settings::Section *Settings::findSection(std::string_view key) noexcept {
 	for (Section &section : _sections)
 		if (section.key == key) return &section;
+	return nullptr;
+}
+
+Settings::Entry *Settings::findEntry(std::string_view section,
+									std::string_view key) noexcept {
+	Section *found = findSection(section);
+	if (found == nullptr) return nullptr;
+	for (Entry &entry : found->entries)
+		if (entry.key == key) return &entry;
 	return nullptr;
 }
 

@@ -1,9 +1,12 @@
 #ifndef APP_HPP
 #define APP_HPP
 
+#include "Brush.hpp"
 #include "CameraController.hpp"
 #include "Focus.hpp"
 #include "Hud.hpp"
+#include "MaterialPalette.hpp"
+#include "MaterialRegistry.hpp"
 #include "Menus.hpp"
 #include "Notifications.hpp"
 #include "Object.hpp"
@@ -27,10 +30,13 @@ class App : public Object {
 	CameraController	   _camera;
 	SimClock			   _clock;
 	Hud					   _hud;
+	MaterialRegistry	   _materials;
+	Brush				   _brush;
 	std::unique_ptr<World> _world;
 	SettingsPanel		   _panel;
 	MainMenu			   _mainMenu;
 	PauseMenu			   _pauseMenu;
+	std::unique_ptr<MaterialPalette> _palette;
 	Scene				   _scene;
 	bool				   _pauseOpen;
 	bool				   _pausedBeforeMenu;
@@ -38,9 +44,14 @@ class App : public Object {
 	bool				   _quit;
 
 	static constexpr const char *_settingsPath = "config/settings.json";
-	static constexpr raylib::Color _background = raylib::Color(0, 0, 24, 255);
+	static constexpr const char *_materialsPath = "config/materials.json";
+	static constexpr float		 _paletteMargin = 8.0f;
+	static constexpr raylib::Color _background = raylib::Color(3, 3, 10, 255);
 
 	App &applySettings();
+	App &loadMaterials();
+	App &selectMaterialWithKeys();
+	App &placePalette();
 	App &startWorld();
 	App &goToMainMenu();
 	App &openPauseMenu();

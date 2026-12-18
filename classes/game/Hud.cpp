@@ -45,11 +45,16 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 				   static_cast<unsigned long long>(frame.clock.getTick()),
 				   static_cast<int>(frame.settings.time.tickRate),
 				   stateText(frame).c_str()),
-		TextFormat("Particles %zu", frame.world.getParticleCount()),
+		TextFormat("Particles %zu / %zu", frame.world.getParticleCount(),
+				   frame.world.getCapacity()),
+		TextFormat("Chunks %zu (%zu awake)%s", frame.world.getChunkCount(),
+				   frame.world.getAwakeChunkCount(),
+				   frame.world.isChunkLimitHit() ? ", limit reached" : ""),
 		world,
 		TextFormat("Seed %d", static_cast<int>(config.seed)),
 		std::string("Compute: CPU (GPU compute ") +
 			(frame.gpuCompute ? "available)" : "unavailable)"),
+		"Space pause  . step  Tab settings  Esc menu  F3 hide",
 	};
 	int width = 0;
 	for (const std::string &line : lines)
@@ -61,7 +66,8 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 	DrawRectangleRec(box, panelColor);
 	float y = box.y + _margin / 2 + _lineGap / 2;
 	for (const std::string &line : lines) {
-		const bool warn = line.find("behind") != std::string::npos;
+		const bool warn = line.find("behind") != std::string::npos ||
+						  line.find("limit reached") != std::string::npos;
 		DrawText(line.c_str(), static_cast<int>(box.x + _margin),
 				 static_cast<int>(y), _fontSize, warn ? warnColor : textColor);
 		y += lineHeight;
@@ -83,6 +89,19 @@ std::string Hud::pointerText(const Frame &frame) const {
 						   static_cast<long long>(floorDiv(cellX, size)),
 						   static_cast<long long>(floorDiv(cellY, size)));
 	}
+	return text + "   " + particleText(frame, cellX, cellY);
+}
+
+std::string Hud::particleText(const Frame &frame, std::int64_t cellX,
+							  std::int64_t cellY) const {
+	const Particle *particle = frame.world.particleAt(
+		static_cast<std::int32_t>(cellX), static_cast<std::int32_t>(cellY));
+	if (particle == nullptr) return "empty";
+	const Substance &material = frame.world.getMaterials().at(particle->material);
+	std::string text = TextFormat(
+		"%s  %.0f C  v(%.1f, %.1f)", material.getName().c_str(),
+		particle->temperature, particle->velocityX, particle->velocityY);
+	if (material.hasLifetime()) text += TextFormat("  life %.2fs", particle->life);
 	return text;
 }
 
@@ -95,10 +114,15 @@ const Hud &Hud::drawStatusBar(const Frame &frame) const {
 	DrawText(pointerText(frame).c_str(), static_cast<int>(_margin), textY,
 			 _fontSize, textColor);
 
+	const MaterialRegistry &materials = frame.world.getMaterials();
+	const std::string brush =
+		frame.brushMaterial < materials.size()
+			? materials.at(frame.brushMaterial).getName()
+			: std::string("-");
 	const std::string right = TextFormat(
-		"Zoom %.2fx   %s   %s   Space pause  . step  Tab settings  Esc menu",
-		frame.camera.getZoom(), frame.world.isFixed() ? "Fixed" : "Infinite",
-		stateText(frame).c_str());
+		"Brush %s   Zoom %.2fx   %s   %s",
+		brush.c_str(), frame.camera.getZoom(),
+		frame.world.isFixed() ? "Fixed" : "Infinite", stateText(frame).c_str());
 	const int width = MeasureText(right.c_str(), _fontSize);
 	DrawText(right.c_str(), static_cast<int>(screenWidth - width - _margin),
 			 textY, _fontSize,

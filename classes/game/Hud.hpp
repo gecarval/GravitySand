@@ -19,6 +19,7 @@ class Hud : public Object {
 		const SimClock		   &clock;
 		const CameraController &camera;
 		const Settings		   &settings;
+		std::size_t				brushMaterial;
 		bool					gpuCompute;
 	};
 
@@ -30,6 +31,8 @@ class Hud : public Object {
 	static constexpr float _lineGap = 4.0f;
 
 	std::string pointerText(const Frame &frame) const;
+	std::string particleText(const Frame &frame, std::int64_t cellX,
+							 std::int64_t cellY) const;
 	std::string stateText(const Frame &frame) const;
 	const Hud  &drawOverlay(const Frame &frame) const;
 	const Hud  &drawStatusBar(const Frame &frame) const;

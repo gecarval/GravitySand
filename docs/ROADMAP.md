@@ -209,55 +209,60 @@ value is being typed.
   nothing.
 - No separate substeps setting: ticks per second covers it for now.
 
-## M1: Grid world, new Particle, three base materials
+## M1: Grid world, new Particle, base materials ✅
 
-**Tasks**
-- [ ] `World`: grid + particle pool (free list, swap-remove), `spawn`,
-      `remove`, `at(x,y)`, `swap(a,b)`.
-- [ ] `Material` / `SolidMaterial` / `LiquidMaterial` / `GasMaterial` +
-      `MaterialRegistry` loaded from `materials.json`.
-- [ ] Sand, Water and Fire with basic movement under uniform gravity.
-- [ ] DDA movement with float pos/vel. When blocked: drop the velocity along
-      the blocked axis (times `restitution`) and run the material's rule.
-- [ ] Grid texture renderer. Brush tool: pick a material, radius, circle or
-      square, spray density.
+**Done**
+- [x] `World` (`classes/game/World.*`): chunked grid for both modes (a Fixed
+      world is its chunks created up front, with edge rules), dense particle
+      pool with swap-remove, `spawn`, `erase`, `remove`, `particleAt`,
+      `probe`, `tryMove`.
+- [x] `Particle` is a 40-byte plain struct: `int32` cell, sub-cell float
+      offset, velocity, temperature, life, material, parity, shade. The cell is
+      the authority; the offset keeps slow movement from rounding away and
+      keeps precision far from the origin.
+- [x] `Substance` → `Solid` / `Liquid` / `Gas` (the base is not called
+      `Material` because raylib already has a global `struct Material`), plus
+      `MaterialRegistry` loaded from `config/materials.json`. The file is
+      written from built-in defaults when missing; a broken file falls back to
+      the defaults with an error. All 10 materials are in it and can be
+      painted: rigid solids (Stone, Glass, Ice) don't move, Snow falls slowly
+      with drift, Lava is a slow liquid, gases rise (no height bands until M2).
+- [x] Movement: gravity → drag → displacement capped at `maxSpeed` cells per
+      tick → sub-steps under one cell, x then y, so nothing skips a cell.
+      Blocked axis: offset clamped, velocity × `-restitution`. Then the
+      substance's rule runs, relative to gravity rounded to 8 directions
+      (solids slide diagonally, liquids also spread by `fluidity`, gases do
+      the same upside down and drift).
+- [x] Chunk textures (one per chunk, rebuilt only when the chunk changed).
+- [x] Brush: material palette (click or 1–9, 0), radius on Ctrl+wheel,
+      circle or square, spray density, "paint over particles", Shift erases,
+      preview outline, strokes stamped along the mouse path.
 
-**UI/UX**: material palette with a swatch and hotkeys 1–9. Brush radius on the
-wheel while Ctrl is held (the plain wheel stays zoom). Brush preview circle
-under the cursor. Left click paints, Shift+left erases, right drag pans (as it
-does now). No painting through the UI (use the existing `mouseOverUI`).
-A status bar at the bottom always shows where the mouse points: world
-position (float), cell `(x, y)`, chunk `(cx, cy)` in Infinite mode, and the
-material, temperature and velocity of the particle there (or "empty"). It also
-shows zoom, world mode and brush material. Off-world cells in Fixed mode read
-"outside".
+**UI/UX**: palette at the bottom centre with hotkeys and the hovered/selected
+material's name; Brush tab in settings; status bar shows the particle under
+the mouse (material, °C, velocity, remaining life) and the brush material;
+overlay shows particles / limit and chunks (awake, limit reached); Render tab
+has "Chunk borders" (awake chunks in green).
 
-**Edge cases**
-- A particle updated twice in one tick after moving into a cell that is
-  scanned later. Fix: an `updated` flag that flips parity each tick.
-- Scan-order bias (sand always flowing left). Fix: alternate the x direction
-  every tick and pick the diagonal at random.
-- Tunnelling at high speed. DDA checks every cell on the path, and speed is
-  capped at `maxCellsPerTick`.
-- World edges (Fixed): a configurable `Wall | Void (delete) | Wrap` per edge.
-- Infinite mode:
-  - A particle that moves into a chunk that doesn't exist yet creates it in
-    the same tick, never gets lost between chunks.
-  - Moves across a chunk border: the neighbour lookup has to see the next
-    chunk's cells, and chunks are updated in a checkerboard so two threads
-    never write the same border.
-  - Particles flung off to infinity: delete them past a despawn distance from
-    the nearest mass, so memory can't grow without limit.
-  - Chunk memory limit reached: stop creating chunks, refuse spawns there, and
-    warn in the status bar.
-  - Painting far from everything is allowed and just creates chunks there.
-- The status bar coordinates must use the same floor division as the world,
-  so the cell under the cursor at `x = -0.5` reads `-1`, not `0`.
-- A brush stroke that skips cells when the mouse moves fast: draw a line
-  between this frame's mouse position and the last one.
-- Painting over existing particles: setting for `Replace | Only empty`.
-- Pool full: refuse the spawn and flash the particle counter. Never
-  reallocate during a tick.
+**Edge cases handled** (covered by a headless test run under ASan/UBSan):
+every particle sits in the cell that points back to it after every tick;
+parity flag stops double updates; scan starts downstream and flips the cross
+direction each tick; Fixed edges Wall / Void / Wrap; Infinite chunks are
+created on entry, freed after 600 empty ticks, capped by the chunk limit (move
+is blocked and painting refused with a warning); particles past the despawn
+distance from the centre of mass are deleted; pool full refuses spawns with
+one warning per stroke and never reallocates; same seed gives the same world;
+a falling-sand pile comes to rest and its chunks go to sleep; water levels
+flat; fire burns out. Spawn offsets are random so falling grains don't form
+stripes.
+
+**Notes**
+- N-body gravity is gone until M4: the old particles and quadtree were
+  removed with the old `Particle` class. Uniform gravity only for now.
+- Chunks are updated on one thread. The checkerboard multithreaded update is
+  moved to M5.
+- ~60k particles cost about 10 ms per tick when most chunks are awake; M2's
+  per-particle sleep should cut that.
 
 ## M2: Material behaviour and density
 
@@ -276,6 +281,8 @@ shows zoom, world mode and brush material. Off-world cells in Fixed mode read
       below it (sand sinks in water, water sinks under vapour). Swaps follow
       density, never a hardcoded pair.
 - [ ] Fire flickers: colour comes from remaining life plus noise.
+- [ ] Checkerboard chunk update across threads (moved from M1), if M2's
+      sleep isn't enough.
 
 **UI/UX**: a Materials tab that shows each material's numbers as sliders, with
 live editing and "Save to materials.json". Render-mode dropdown: Material /

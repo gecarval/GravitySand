@@ -87,12 +87,10 @@ SettingsPanel &SettingsPanel::buildPage(Settings::Section &section) {
 
 SettingsPanel &SettingsPanel::buildWorldExtras(FlexBox &page) {
 	page.add<Button>("Random seed", [this] {
-		Settings::Section *world = _settings.findSection("world");
-		for (Settings::Entry &entry : world->entries)
-			if (entry.key == "seed")
-				_settings.setNumber(entry, static_cast<float>(
-											   std::random_device{}() %
-											   static_cast<unsigned>(entry.max)));
+		Settings::Entry *seed = _settings.findEntry("world", "seed");
+		_settings.setNumber(*seed, static_cast<float>(
+									   std::random_device{}() %
+									   static_cast<unsigned>(seed->max)));
 	});
 	_applyWorld = &page.add<Button>(_applyLabel, [this] { armOrApply(); });
 	return *this;

@@ -1,174 +1,512 @@
 #include "World.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <numbers>
 
-World::World(const Settings::World &config)
-	: _config(config), _random(static_cast<std::uint64_t>(config.seed)) {
+static const raylib::Color worldColor(8, 10, 32, 255);
+
+World::World(const Settings::World &config, const MaterialRegistry &materials)
+	: _config(config), _materials(materials),
+	  _random(static_cast<std::uint64_t>(config.seed)),
+	  _capacity(static_cast<std::size_t>(config.maxParticles)), _cache(nullptr),
+	  _shift(std::countr_zero(static_cast<unsigned>(config.getChunkCells()))),
+	  _size(config.getChunkCells()), _mask(config.getChunkCells() - 1),
+	  _parity(0), _chunkLimitHit(false), _awakeChunks(0) {
+	_particles.reserve(_capacity);
+	if (isFixed()) createFixedChunks();
 	spawnPreset();
 }
 
-World::~World() noexcept {
-	_tree.clear();
+std::uint64_t World::key(std::int32_t chunkX, std::int32_t chunkY) noexcept {
+	return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(chunkX))
+			<< 32) |
+		   static_cast<std::uint32_t>(chunkY);
+}
+
+Chunk *World::findChunk(std::int32_t chunkX, std::int32_t chunkY) const {
+	if (_cache != nullptr && _cache->chunkX == chunkX &&
+		_cache->chunkY == chunkY)
+		return _cache;
+	const auto found = _chunks.find(key(chunkX, chunkY));
+	if (found == _chunks.end()) return nullptr;
+	_cache = found->second.get();
+	return _cache;
+}
+
+Chunk *World::chunkAt(std::int32_t x, std::int32_t y, bool create) {
+	const std::int32_t chunkX = x >> _shift;
+	const std::int32_t chunkY = y >> _shift;
+	Chunk			  *chunk = findChunk(chunkX, chunkY);
+	if (chunk != nullptr || !create) return chunk;
+	if (!canCreateChunk()) {
+		_chunkLimitHit = true;
+		return nullptr;
+	}
+	std::unique_ptr<Chunk> created =
+		std::make_unique<Chunk>(chunkX, chunkY, _size);
+	created->awake = _wakeTicks;
+	_cache = created.get();
+	_chunks.emplace(key(chunkX, chunkY), std::move(created));
+	return _cache;
+}
+
+std::size_t World::local(std::int32_t x, std::int32_t y) const noexcept {
+	return (static_cast<std::size_t>(y & _mask) << _shift) |
+		   static_cast<std::size_t>(x & _mask);
+}
+
+bool World::canCreateChunk() const noexcept {
+	return !isFixed() &&
+		   _chunks.size() < static_cast<std::size_t>(_config.maxChunks);
+}
+
+static std::int32_t wrapped(std::int32_t value, std::int32_t length) {
+	const std::int32_t rest = value % length;
+	return rest < 0 ? rest + length : rest;
+}
+
+// Where a move to (x, y) ends up: edge rules apply first in Fixed worlds,
+// then the cell decides. A missing chunk is free while new ones can be made.
+World::Target World::resolve(std::int32_t x, std::int32_t y) const {
+	if (isFixed()) {
+		const std::int32_t width = static_cast<std::int32_t>(_config.width);
+		const std::int32_t height = static_cast<std::int32_t>(_config.height);
+		struct Axis {
+			std::int32_t &value;
+			std::int32_t  length;
+			std::size_t	  low;
+			std::size_t	  high;
+		};
+		const Axis axes[] = {
+			{x, width, Settings::sideLeft, Settings::sideRight},
+			{y, height, Settings::sideTop, Settings::sideBottom},
+		};
+		for (const Axis &axis : axes) {
+			if (axis.value >= 0 && axis.value < axis.length) continue;
+			const std::size_t side = axis.value < 0 ? axis.low : axis.high;
+			switch (_config.getEdge(side)) {
+			case Settings::Edge::Wall:
+				return Target{Cell::Blocked, x, y};
+			case Settings::Edge::Void:
+				return Target{Cell::Void, x, y};
+			case Settings::Edge::Wrap:
+				axis.value = wrapped(axis.value, axis.length);
+				break;
+			}
+		}
+	}
+	const Chunk *chunk = findChunk(x >> _shift, y >> _shift);
+	if (chunk == nullptr)
+		return Target{canCreateChunk() ? Cell::Free : Cell::Blocked, x, y};
+	return Target{chunk->cells[local(x, y)] < 0 ? Cell::Free : Cell::Occupied,
+				  x, y};
+}
+
+World &World::place(std::size_t index, std::int32_t x, std::int32_t y) {
+	Chunk	 *chunk = chunkAt(x, y, true);
+	Particle &particle = _particles[index];
+	particle.x = x;
+	particle.y = y;
+	chunk->cells[local(x, y)] = static_cast<std::int32_t>(index);
+	++chunk->count;
+	chunk->changed = true;
+	chunk->pixelsDirty = true;
+	return *this;
+}
+
+World &World::unplace(const Particle &particle) {
+	Chunk *chunk = findChunk(particle.x >> _shift, particle.y >> _shift);
+	chunk->cells[local(particle.x, particle.y)] = -1;
+	--chunk->count;
+	chunk->changed = true;
+	chunk->pixelsDirty = true;
+	return *this;
+}
+
+World::Cell World::probe(std::int32_t x, std::int32_t y) const {
+	return resolve(x, y).cell;
+}
+
+bool World::isBlocked(const Particle &particle, int direction) const {
+	const Direction step = directionAt(direction);
+	const Cell		cell = probe(particle.x + step.x, particle.y + step.y);
+	return cell == Cell::Occupied || cell == Cell::Blocked;
+}
+
+World::Move World::tryMove(std::size_t index, int dx, int dy) {
+	Particle	&particle = _particles[index];
+	const Target target = resolve(particle.x + dx, particle.y + dy);
+	switch (target.cell) {
+	case Cell::Free:
+		unplace(particle);
+		place(index, target.x, target.y);
+		return Move::Moved;
+	case Cell::Void:
+		remove(index);
+		return Move::Removed;
+	default:
+		return Move::Blocked;
+	}
+}
+
+// One axis of one sub-step. Sub-steps are under a cell long, so a particle
+// never skips over a cell.
+World::Move World::axisStep(std::size_t index, float &offset, float &velocity,
+							float step, int dx, int dy, float restitution) {
+	const float next = offset + step;
+	if (next >= 0.0f && next < 1.0f) {
+		offset = next;
+		return Move::Moved;
+	}
+	const Move move = tryMove(index, dx, dy);
+	if (move == Move::Removed) return move;
+	if (move == Move::Moved) {
+		offset = std::clamp(next - static_cast<float>(dx + dy), 0.0f, _edge);
+		return move;
+	}
+	offset = step > 0.0f ? _edge : 0.0f;
+	velocity = -velocity * restitution;
+	return move;
+}
+
+bool World::travel(std::size_t index, const StepContext &context,
+				   const Substance::Properties &properties) {
+	Particle &particle = _particles[index];
+	particle.velocityX += context.gravityX * properties.gravityScale * context.dt;
+	particle.velocityY += context.gravityY * properties.gravityScale * context.dt;
+	if (properties.drag > 0.0f) {
+		const float keep = std::max(0.0f, 1.0f - properties.drag * context.dt);
+		particle.velocityX *= keep;
+		particle.velocityY *= keep;
+	}
+	float		dx = particle.velocityX * context.dt;
+	float		dy = particle.velocityY * context.dt;
+	const float length = std::max(std::abs(dx), std::abs(dy));
+	const float limit = static_cast<float>(context.maxCells);
+	if (length > limit) {
+		const float scale = limit / length;
+		dx *= scale;
+		dy *= scale;
+		particle.velocityX *= scale;
+		particle.velocityY *= scale;
+	}
+	const int steps =
+		std::max(1, static_cast<int>(std::ceil(std::min(length, limit))));
+	float stepX = dx / static_cast<float>(steps);
+	float stepY = dy / static_cast<float>(steps);
+	for (int i = 0; i < steps && (stepX != 0.0f || stepY != 0.0f); ++i) {
+		if (stepX != 0.0f) {
+			const Move move =
+				axisStep(index, particle.offsetX, particle.velocityX, stepX,
+						 stepX > 0.0f ? 1 : -1, 0, properties.restitution);
+			if (move == Move::Removed) return false;
+			if (move == Move::Blocked) stepX = 0.0f;
+		}
+		if (stepY != 0.0f) {
+			const Move move =
+				axisStep(index, particle.offsetY, particle.velocityY, stepY, 0,
+						 stepY > 0.0f ? 1 : -1, properties.restitution);
+			if (move == Move::Removed) return false;
+			if (move == Move::Blocked) stepY = 0.0f;
+		}
+	}
+	if (std::abs(particle.velocityX) < _restSpeed) particle.velocityX = 0.0f;
+	if (std::abs(particle.velocityY) < _restSpeed) particle.velocityY = 0.0f;
+	if (particle.velocityX != 0.0f || particle.velocityY != 0.0f)
+		findChunk(particle.x >> _shift, particle.y >> _shift)->active = true;
+	return true;
+}
+
+World &World::remove(std::size_t index) {
+	unplace(_particles[index]);
+	const std::size_t last = _particles.size() - 1;
+	if (index != last) {
+		_particles[index] = _particles[last];
+		const Particle &moved = _particles[index];
+		findChunk(moved.x >> _shift, moved.y >> _shift)
+			->cells[local(moved.x, moved.y)] = static_cast<std::int32_t>(index);
+	}
+	_particles.pop_back();
+	return *this;
+}
+
+Particle &World::particle(std::size_t index) noexcept {
+	return _particles[index];
+}
+
+Random &World::random() noexcept {
+	return _random;
+}
+
+World::Spawn World::spawn(std::size_t material, std::int32_t x,
+						  std::int32_t y, bool replace) {
+	if (material >= _materials.size()) return Spawn::Outside;
+	if (isFixed() && !contains(raylib::Vector2(x + 0.5f, y + 0.5f)))
+		return Spawn::Outside;
+	const Target target = resolve(x, y);
+	if (target.cell == Cell::Blocked) {
+		_chunkLimitHit = true;
+		return Spawn::ChunkLimit;
+	}
+	if (target.cell == Cell::Occupied) {
+		if (!replace) return Spawn::Occupied;
+		remove(static_cast<std::size_t>(
+			findChunk(x >> _shift, y >> _shift)->cells[local(x, y)]));
+	}
+	if (_particles.size() >= _capacity) return Spawn::PoolFull;
+
+	const Substance &kind = _materials.at(material);
+	Particle		particle{};
+	particle.offsetX = _random.range(0.0f, _edge);
+	particle.offsetY = _random.range(0.0f, _edge);
+	particle.temperature = kind.getProperties().temperature;
+	particle.life = kind.spawnLife(_random);
+	particle.material = static_cast<std::uint16_t>(material);
+	particle.updated = _parity;
+	particle.shade = static_cast<std::uint8_t>(_random.below(256));
+	_particles.push_back(particle);
+	place(_particles.size() - 1, x, y);
+	chunkAt(x, y, false)->awake = _wakeTicks;
+	return Spawn::Spawned;
+}
+
+bool World::erase(std::int32_t x, std::int32_t y) {
+	if (isFixed() && !contains(raylib::Vector2(x + 0.5f, y + 0.5f)))
+		return false;
+	Chunk *chunk = findChunk(x >> _shift, y >> _shift);
+	if (chunk == nullptr) return false;
+	const std::int32_t index = chunk->cells[local(x, y)];
+	if (index < 0) return false;
+	remove(static_cast<std::size_t>(index));
+	chunk->awake = _wakeTicks;
+	return true;
+}
+
+World &World::createFixedChunks() {
+	const std::int32_t columns =
+		(static_cast<std::int32_t>(_config.width) + _size - 1) >> _shift;
+	const std::int32_t rows =
+		(static_cast<std::int32_t>(_config.height) + _size - 1) >> _shift;
+	for (std::int32_t chunkY = 0; chunkY < rows; ++chunkY)
+		for (std::int32_t chunkX = 0; chunkX < columns; ++chunkX) {
+			std::unique_ptr<Chunk> chunk =
+				std::make_unique<Chunk>(chunkX, chunkY, _size);
+			chunk->awake = _wakeTicks;
+			_chunks.emplace(key(chunkX, chunkY), std::move(chunk));
+		}
+	return *this;
+}
+
+World &World::fillRect(std::size_t material, raylib::Rectangle area) {
+	if (material == MaterialRegistry::npos) return *this;
+	const std::int32_t left = static_cast<std::int32_t>(std::floor(area.x));
+	const std::int32_t top = static_cast<std::int32_t>(std::floor(area.y));
+	const std::int32_t right =
+		static_cast<std::int32_t>(std::floor(area.x + area.width));
+	const std::int32_t bottom =
+		static_cast<std::int32_t>(std::floor(area.y + area.height));
+	for (std::int32_t y = top; y < bottom; ++y)
+		for (std::int32_t x = left; x < right; ++x)
+			spawn(material, x, y, false);
+	return *this;
+}
+
+World &World::fillDisk(std::size_t material, raylib::Vector2 centre,
+					   float inner, float outer) {
+	if (material == MaterialRegistry::npos) return *this;
+	const std::int32_t reach = static_cast<std::int32_t>(std::ceil(outer));
+	const std::int32_t middleX = static_cast<std::int32_t>(centre.x);
+	const std::int32_t middleY = static_cast<std::int32_t>(centre.y);
+	for (std::int32_t dy = -reach; dy <= reach; ++dy)
+		for (std::int32_t dx = -reach; dx <= reach; ++dx) {
+			const float distance = static_cast<float>(dx * dx + dy * dy);
+			if (distance >= inner * inner && distance < outer * outer)
+				spawn(material, middleX + dx, middleY + dy, false);
+		}
+	return *this;
 }
 
 World &World::spawnPreset() {
 	const raylib::Rectangle area = getStartArea();
-	const std::size_t count = static_cast<std::size_t>(_config.presetParticles);
-	_particles.reserve(count);
+	const std::size_t		sand = _materials.find("Sand");
+	const std::size_t		stone = _materials.find("Stone");
 	switch (_config.getPreset()) {
 	case Settings::Preset::Empty:
 		break;
 	case Settings::Preset::FlatGround: {
-		const float top = area.y + area.height * (1.0f - _groundDepth);
-		const float bottom = area.y + area.height - PART_SIZE;
-		for (std::size_t i = 0; i < count; ++i)
-			spawn(raylib::Vector2(
-				_random.range(area.x, area.x + area.width - PART_SIZE),
-				_random.range(top, bottom)));
+		constexpr float bed = 2.0f;
+		const float		depth = std::floor(area.height * 0.25f);
+		const float		floor = area.y + area.height;
+		fillRect(stone, raylib::Rectangle(area.x, floor - bed, area.width, bed));
+		fillRect(sand, raylib::Rectangle(area.x, floor - depth, area.width,
+										 depth - bed));
 		break;
 	}
 	case Settings::Preset::Planet: {
 		const raylib::Vector2 centre(area.x + area.width / 2,
 									 area.y + area.height / 2);
-		const float radius = std::min(area.width, area.height) * _planetRadius;
-		for (std::size_t i = 0; i < count; ++i) {
-			const float angle = _random.range(0.0f, 2.0f * std::numbers::pi_v<float>);
-			const float distance = radius * std::sqrt(_random.unit());
-			spawn(centre + raylib::Vector2(std::cos(angle), std::sin(angle)) *
-							   distance);
-		}
+		const float radius = std::min(area.width, area.height) * 0.25f;
+		fillDisk(stone, centre, 0.0f, radius);
+		fillDisk(sand, centre, radius, radius * 1.25f);
 		break;
 	}
 	}
 	return *this;
 }
 
-World &World::spawn(raylib::Vector2 position) {
-	Particle &particle = _particles.emplace_back(
-		static_cast<int>(_random.below(ParticleTypeLen)), position);
-	particle.setPos(position);
-	return *this;
+StepContext World::contextFor(float dt, const Settings::Gravity &gravity) const {
+	StepContext context{};
+	context.dt = dt;
+	context.maxCells = static_cast<int>(gravity.maxSpeed);
+	context.down = 2;
+	if (!gravity.uniform || gravity.uniformStrength <= 0.0f) return context;
+	const float radians =
+		gravity.uniformAngle * std::numbers::pi_v<float> / 180.0f;
+	context.gravityX = std::cos(radians) * gravity.uniformStrength;
+	context.gravityY = std::sin(radians) * gravity.uniformStrength;
+	context.down = static_cast<int>(std::lround(gravity.uniformAngle / 45.0f));
+	context.down = ((context.down % 8) + 8) % 8;
+	context.hasDown = true;
+	return context;
 }
 
-World &World::step(float dt, const Settings::Gravity &gravity, bool wantTree) {
-	if (wantTree || gravity.nbody) rebuildTree();
-	if (gravity.nbody) {
-		_gravity.setGravity(gravity.G);
-		_gravity.attract(_tree);
-	}
-	applyGravity(gravity);
-	for (Particle &particle : _particles) particle.update(dt);
-	return isFixed() ? applyEdges() : despawnFar();
+// Downstream chunks go first, so a falling column moves as one piece.
+std::vector<Chunk *>
+World::awakeChunksInOrder(const StepContext &context) const {
+	std::vector<Chunk *> chunks;
+	for (const auto &[id, chunk] : _chunks)
+		if (chunk->awake > 0) chunks.push_back(chunk.get());
+	if (!context.hasDown) return chunks;
+	const float gx = context.gravityX;
+	const float gy = context.gravityY;
+	std::sort(chunks.begin(), chunks.end(),
+			  [gx, gy](const Chunk *a, const Chunk *b) {
+				  return a->chunkX * gx + a->chunkY * gy >
+						 b->chunkX * gx + b->chunkY * gy;
+			  });
+	return chunks;
 }
 
-World &World::applyGravity(const Settings::Gravity &gravity) {
-	if (!gravity.uniform) return *this;
-	const float radians = gravity.uniformAngle * std::numbers::pi_v<float> / 180.0f;
-	const raylib::Vector2 pull =
-		raylib::Vector2(std::cos(radians), std::sin(radians)) *
-		gravity.uniformStrength;
-	for (Particle &particle : _particles)
-		particle.setAcel(particle.getAcel() + pull);
-	return *this;
-}
-
-World &World::rebuildTree() {
-	_tree.clear();
-	if (!_particles.empty()) _tree.build(_particles, treeBounds());
-	return *this;
-}
-
-raylib::Rectangle World::treeBounds() const {
-	if (isFixed()) return raylib::Rectangle(0, 0, _config.width, _config.height);
-	raylib::Vector2 min = _particles.front().getPos();
-	raylib::Vector2 max = min;
-	for (const Particle &particle : _particles) {
-		const raylib::Vector2 position = particle.getPos();
-		min = raylib::Vector2(std::min(min.x, position.x), std::min(min.y, position.y));
-		max = raylib::Vector2(std::max(max.x, position.x), std::max(max.y, position.y));
-	}
-	const float side = std::max(max.x - min.x, max.y - min.y) + 1.0f;
-	return raylib::Rectangle(min.x, min.y, side, side);
-}
-
-World &World::removeAt(std::size_t index) {
-	_particles[index] = _particles.back();
-	_particles.pop_back();
-	return *this;
-}
-
-static float wrap(float value, float length) {
-	value = std::fmod(value, length);
-	return value < 0.0f ? value + length : value;
-}
-
-// Returns false when the particle left through a Void edge.
-bool World::keepInside(Particle &particle) const {
-	raylib::Vector2 position = particle.getPos();
-	raylib::Vector2 velocity = particle.getVel();
-	const float		right = _config.width - PART_SIZE;
-	const float		bottom = _config.height - PART_SIZE;
-	struct Side {
-		std::size_t side;
-		float	   &coordinate;
-		float	   &speed;
-		bool		outside;
-		float		limit;
-		float		length;
-	};
-	const Side sides[] = {
-		{Settings::sideLeft, position.x, velocity.x, position.x < 0.0f, 0.0f,
-		 _config.width},
-		{Settings::sideRight, position.x, velocity.x, position.x > right,
-		 right, _config.width},
-		{Settings::sideTop, position.y, velocity.y, position.y < 0.0f, 0.0f,
-		 _config.height},
-		{Settings::sideBottom, position.y, velocity.y, position.y > bottom,
-		 bottom, _config.height},
-	};
-	for (const Side &side : sides) {
-		if (!side.outside) continue;
-		switch (_config.getEdge(side.side)) {
-		case Settings::Edge::Wall:
-			side.coordinate = side.limit;
-			side.speed = 0.0f;
-			break;
-		case Settings::Edge::Void:
-			return false;
-		case Settings::Edge::Wrap:
-			side.coordinate = wrap(side.coordinate, side.length);
-			break;
+// Cells are visited from the downstream side, with the cross direction
+// flipped every tick so piles don't lean one way. A particle that moves into
+// a cell visited later is skipped by its `updated` parity.
+World &World::scan(Chunk &chunk, const StepContext &context) {
+	const Direction down = context.hasDown ? directionAt(context.down)
+										   : Direction{0, 1};
+	const bool rows = std::abs(down.y) >= std::abs(down.x);
+	const int  majorSign = rows ? down.y : down.x;
+	const bool majorFromEnd = majorSign > 0;
+	const bool minorForward = _parity != 0;
+	for (int a = 0; a < _size; ++a) {
+		const int major = majorFromEnd ? _size - 1 - a : a;
+		for (int b = 0; b < _size; ++b) {
+			const int		  minor = minorForward ? b : _size - 1 - b;
+			const int		  lx = rows ? minor : major;
+			const int		  ly = rows ? major : minor;
+			const std::size_t cell =
+				(static_cast<std::size_t>(ly) << _shift) |
+				static_cast<std::size_t>(lx);
+			const std::int32_t index = chunk.cells[cell];
+			if (index < 0) continue;
+			Particle &particle = _particles[static_cast<std::size_t>(index)];
+			if (particle.updated == _parity) continue;
+			particle.updated = _parity;
+			_materials.at(particle.material)
+				.step(*this, static_cast<std::size_t>(index), context);
 		}
 	}
-	particle.setPos(position);
-	particle.setVel(velocity);
-	return true;
-}
-
-World &World::applyEdges() {
-	for (std::size_t i = _particles.size(); i-- > 0;)
-		if (!keepInside(_particles[i])) removeAt(i);
 	return *this;
 }
 
-raylib::Vector2 World::centreOfMass() const {
-	raylib::Vector2 sum = raylib::Vector2::Zero();
-	double			mass = 0.0;
-	for (const Particle &particle : _particles) {
-		sum += particle.getPos() * static_cast<float>(particle.getMass());
-		mass += particle.getMass();
-	}
-	return mass > 0.0 ? sum / static_cast<float>(mass) : sum;
+World &World::step(float dt, const Settings::Gravity &gravity) {
+	_parity ^= 1;
+	const StepContext context = contextFor(dt, gravity);
+	for (Chunk *chunk : awakeChunksInOrder(context)) scan(*chunk, context);
+	if (!isFixed()) despawnFar();
+	return settleChunks();
 }
 
 World &World::despawnFar() {
 	if (_particles.empty()) return *this;
-	const raylib::Vector2 centre = centreOfMass();
-	const float limit = _config.despawnDistance * _config.despawnDistance;
-	for (std::size_t i = _particles.size(); i-- > 0;)
-		if (_particles[i].getPos().DistanceSqr(centre) > limit) removeAt(i);
+	double sumX = 0.0;
+	double sumY = 0.0;
+	for (const Particle &particle : _particles) {
+		sumX += particle.x;
+		sumY += particle.y;
+	}
+	const double count = static_cast<double>(_particles.size());
+	const double centreX = sumX / count;
+	const double centreY = sumY / count;
+	const double limit =
+		static_cast<double>(_config.despawnDistance) * _config.despawnDistance;
+	for (std::size_t i = _particles.size(); i-- > 0;) {
+		const double dx = _particles[i].x - centreX;
+		const double dy = _particles[i].y - centreY;
+		if (dx * dx + dy * dy > limit) remove(i);
+	}
+	return *this;
+}
+
+// Chunks where something changed wake themselves and their neighbours;
+// chunks with moving particles stay awake; the rest count down to sleep.
+World &World::settleChunks() {
+	std::vector<Chunk *> changed;
+	for (const auto &[id, chunk] : _chunks) {
+		if (chunk->awake > 0) --chunk->awake;
+		if (chunk->active) chunk->awake = _wakeTicks;
+		if (chunk->changed) changed.push_back(chunk.get());
+		chunk->active = false;
+		chunk->changed = false;
+	}
+	for (Chunk *chunk : changed)
+		for (int dy = -1; dy <= 1; ++dy)
+			for (int dx = -1; dx <= 1; ++dx) {
+				Chunk *near = findChunk(chunk->chunkX + dx, chunk->chunkY + dy);
+				if (near != nullptr) near->awake = _wakeTicks;
+			}
+	_awakeChunks = 0;
+	std::vector<std::uint64_t> empty;
+	for (const auto &[id, chunk] : _chunks) {
+		if (chunk->awake > 0) {
+			++_awakeChunks;
+			chunk->pixelsDirty = true;
+		}
+		chunk->emptyTicks = chunk->count == 0 ? chunk->emptyTicks + 1 : 0;
+		if (!isFixed() && chunk->emptyTicks > _freeAfterTicks)
+			empty.push_back(id);
+	}
+	for (std::uint64_t id : empty) _chunks.erase(id);
+	_cache = nullptr;
+	if (_chunkLimitHit && canCreateChunk()) _chunkLimitHit = false;
+	return *this;
+}
+
+World &World::wakeAll() {
+	for (const auto &[id, chunk] : _chunks) chunk->awake = _wakeTicks;
+	return *this;
+}
+
+World &World::refreshPixels(Chunk &chunk) {
+	chunk.pixels.resize(chunk.cells.size());
+	for (std::size_t i = 0; i < chunk.cells.size(); ++i) {
+		const std::int32_t index = chunk.cells[i];
+		if (index < 0) {
+			chunk.pixels[i] = BLANK;
+			continue;
+		}
+		const Particle &particle = _particles[static_cast<std::size_t>(index)];
+		chunk.pixels[i] = _materials.at(particle.material).colorOf(particle);
+	}
+	if (chunk.texture.id == 0) {
+		const Image image{chunk.pixels.data(), _size, _size, 1,
+						  PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+		chunk.texture = LoadTextureFromImage(image);
+	} else {
+		UpdateTexture(chunk.texture, chunk.pixels.data());
+	}
+	chunk.pixelsDirty = false;
 	return *this;
 }
 
@@ -184,31 +522,64 @@ static raylib::Color edgeColor(Settings::Edge edge) {
 	return WHITE;
 }
 
-const World &World::draw(const Settings::Render &render,
-						 raylib::Rectangle view, float zoom) const {
+static void drawEdges(const Settings::World &config, float line) {
+	const float w = config.width;
+	const float h = config.height;
+	DrawLineEx(raylib::Vector2(0, 0), raylib::Vector2(w, 0), line,
+			   edgeColor(config.getEdge(Settings::sideTop)));
+	DrawLineEx(raylib::Vector2(0, h), raylib::Vector2(w, h), line,
+			   edgeColor(config.getEdge(Settings::sideBottom)));
+	DrawLineEx(raylib::Vector2(0, 0), raylib::Vector2(0, h), line,
+			   edgeColor(config.getEdge(Settings::sideLeft)));
+	DrawLineEx(raylib::Vector2(w, 0), raylib::Vector2(w, h), line,
+			   edgeColor(config.getEdge(Settings::sideRight)));
+}
+
+World &World::draw(const Settings::Render &render, raylib::Rectangle view,
+				   float zoom) {
 	const float line = 1.5f / zoom;
-	if (isFixed() && render.worldBorder) {
-		const float w = _config.width;
-		const float h = _config.height;
-		DrawLineEx(raylib::Vector2(0, 0), raylib::Vector2(w, 0), line,
-				   edgeColor(_config.getEdge(Settings::sideTop)));
-		DrawLineEx(raylib::Vector2(0, h), raylib::Vector2(w, h), line,
-				   edgeColor(_config.getEdge(Settings::sideBottom)));
-		DrawLineEx(raylib::Vector2(0, 0), raylib::Vector2(0, h), line,
-				   edgeColor(_config.getEdge(Settings::sideLeft)));
-		DrawLineEx(raylib::Vector2(w, 0), raylib::Vector2(w, h), line,
-				   edgeColor(_config.getEdge(Settings::sideRight)));
-	} else if (!isFixed() && render.worldBorder) {
+	if (isFixed())
+		DrawRectangleRec(raylib::Rectangle(0, 0, _config.width, _config.height),
+						 worldColor);
+	else if (render.worldBorder) {
 		const raylib::Color axis(255, 255, 255, 40);
 		DrawLineEx(raylib::Vector2(view.x, 0),
 				   raylib::Vector2(view.x + view.width, 0), line, axis);
 		DrawLineEx(raylib::Vector2(0, view.y),
 				   raylib::Vector2(0, view.y + view.height), line, axis);
 	}
-	for (const Particle &particle : _particles)
-		if (CheckCollisionPointRec(particle.getPos(), view)) particle.render();
-	if (render.quadTree) _tree.renderQuads(1.0f / zoom);
+	const float size = static_cast<float>(_size);
+	for (const auto &[id, chunk] : _chunks) {
+		const raylib::Rectangle area(chunk->chunkX * size, chunk->chunkY * size,
+									 size, size);
+		if (!CheckCollisionRecs(area, view)) continue;
+		if (chunk->count > 0 || chunk->texture.id != 0) {
+			if (chunk->pixelsDirty || chunk->texture.id == 0)
+				refreshPixels(*chunk);
+			DrawTexturePro(chunk->texture, raylib::Rectangle(0, 0, size, size),
+						   area, raylib::Vector2(0, 0), 0.0f, WHITE);
+		}
+		if (render.chunkBorders)
+			DrawRectangleLinesEx(area, 1.0f / zoom,
+								 chunk->awake > 0
+									 ? raylib::Color(80, 220, 120, 120)
+									 : raylib::Color(255, 255, 255, 30));
+	}
+	if (isFixed() && render.worldBorder) drawEdges(_config, line);
 	return *this;
+}
+
+const Particle *World::particleAt(std::int32_t x, std::int32_t y) const {
+	if (isFixed() && !contains(raylib::Vector2(x + 0.5f, y + 0.5f)))
+		return nullptr;
+	const Chunk *chunk = findChunk(x >> _shift, y >> _shift);
+	if (chunk == nullptr) return nullptr;
+	const std::int32_t index = chunk->cells[local(x, y)];
+	return index < 0 ? nullptr : &_particles[static_cast<std::size_t>(index)];
+}
+
+const MaterialRegistry &World::getMaterials() const noexcept {
+	return _materials;
 }
 
 const Settings::World &World::getConfig() const noexcept {
@@ -233,6 +604,22 @@ raylib::Rectangle World::getStartArea() const noexcept {
 
 std::size_t World::getParticleCount() const noexcept {
 	return _particles.size();
+}
+
+std::size_t World::getCapacity() const noexcept {
+	return _capacity;
+}
+
+std::size_t World::getChunkCount() const noexcept {
+	return _chunks.size();
+}
+
+std::size_t World::getAwakeChunkCount() const noexcept {
+	return _awakeChunks;
+}
+
+bool World::isChunkLimitHit() const noexcept {
+	return _chunkLimitHit;
 }
 
 std::string_view World::className() const noexcept {

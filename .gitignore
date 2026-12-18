@@ -3,3 +3,4 @@ gravsim
 **/*.swp
 config/settings.json
 config/settings.json.tmp
+config/materials.json

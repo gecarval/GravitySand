@@ -2,6 +2,9 @@
 
 #include "GLFunctions.hpp"
 
+#include <cmath>
+#include <iterator>
+
 // GLFW is linked inside raylib.
 extern "C" gl::Proc glfwGetProcAddress(const char *name);
 
@@ -23,8 +26,15 @@ App::App(raylib::Window &window)
 	  _scene(Scene::MainMenu), _pauseOpen(false), _pausedBeforeMenu(false),
 	  _gpuCompute(gl::load(glfwGetProcAddress)), _quit(false) {
 	SetExitKey(KEY_NULL);
+	loadMaterials();
+	_palette = std::make_unique<MaterialPalette>(
+		_materials, [this] { return _brush.getMaterial(); },
+		[this](std::size_t index) { _brush.setMaterial(index); });
 	_panel.load(true);
-	_settings.addListener([this] { applySettings(); });
+	_settings.addListener([this] {
+		applySettings();
+		if (_world) _world->wakeAll();
+	});
 	applySettings();
 	goToMainMenu();
 }
@@ -44,9 +54,52 @@ App &App::applySettings() {
 	return *this;
 }
 
+App &App::loadMaterials() {
+	const MaterialRegistry::LoadResult result = _materials.load(_materialsPath);
+	if (result.created)
+		_notes.push(Notifications::Level::Info,
+					std::string("Wrote the default materials to ") +
+						_materialsPath);
+	if (result.usedDefaults)
+		_notes.push(Notifications::Level::Error,
+					std::string(_materialsPath) +
+						" can't be used, running with the built-in materials");
+	constexpr std::size_t shown = 3;
+	for (std::size_t i = 0; i < result.warnings.size(); ++i) {
+		if (i < shown)
+			_notes.push(Notifications::Level::Warning,
+						"materials: " + result.warnings[i]);
+		else
+			TraceLog(LOG_WARNING, "materials: %s", result.warnings[i].c_str());
+	}
+	if (result.warnings.size() > shown)
+		_notes.push(Notifications::Level::Warning,
+					TextFormat("...and %zu more material warnings (see log)",
+							   result.warnings.size() - shown));
+	return *this;
+}
+
+App &App::selectMaterialWithKeys() {
+	constexpr int keys[] = {KEY_ONE, KEY_TWO,	KEY_THREE, KEY_FOUR, KEY_FIVE,
+							KEY_SIX, KEY_SEVEN, KEY_EIGHT, KEY_NINE, KEY_ZERO};
+	for (std::size_t i = 0; i < std::size(keys) && i < _materials.size(); ++i)
+		if (IsKeyPressed(keys[i])) _brush.setMaterial(i);
+	return *this;
+}
+
+App &App::placePalette() {
+	const raylib::Vector2 size = _palette->getSize();
+	const float bar = _settings.debug.statusBar ? Hud::barHeight : 0.0f;
+	_palette->setPosition(raylib::Vector2(
+		std::floor((GetScreenWidth() - size.x) / 2),
+		GetScreenHeight() - bar - size.y - _paletteMargin));
+	return *this;
+}
+
 App &App::startWorld() {
 	_focus.releaseAll();
-	_world = std::make_unique<World>(_settings.world);
+	_world.reset();
+	_world = std::make_unique<World>(_settings.world, _materials);
 	_clock.reset();
 	_clock.setPaused(false);
 	_camera.fitTo(_world->getStartArea());
@@ -98,6 +151,7 @@ App &App::handleShortcuts() {
 	if (_pauseOpen) return *this;
 	if (IsKeyPressed(KEY_SPACE)) _clock.setPaused(!_clock.isPaused());
 	if (IsKeyPressed(KEY_PERIOD)) _clock.requestStep();
+	selectMaterialWithKeys();
 	return *this;
 }
 
@@ -109,15 +163,22 @@ App &App::updateFrame() {
 		handleShortcuts();
 		return *this;
 	}
-	if (_pauseOpen) mouseOverUI = _pauseMenu.update(_focus) || mouseOverUI;
+	if (_pauseOpen)
+		mouseOverUI = _pauseMenu.update(_focus) || mouseOverUI;
+	else
+		mouseOverUI =
+			placePalette()._palette->update(GetMousePosition(), _focus) ||
+			mouseOverUI;
 	handleShortcuts();
 	if (!_world) return *this;
+	const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
 	_camera.update(mouseOverUI || _pauseOpen,
-				   _focus.isKeyboardCaptured() || _pauseOpen);
+				   _focus.isKeyboardCaptured() || _pauseOpen, !ctrl);
+	if (!_pauseOpen)
+		_brush.update(*_world, _camera, _settings, mouseOverUI, _notes);
 	World &world = *_world;
-	_clock.advance(GetFrameTime(), _settings.time, [&](float dt) {
-		world.step(dt, _settings.gravity, _settings.render.quadTree);
-	});
+	_clock.advance(GetFrameTime(), _settings.time,
+				   [&](float dt) { world.step(dt, _settings.gravity); });
 	return *this;
 }
 
@@ -127,8 +188,11 @@ App &App::drawFrame() {
 	if (_scene == Scene::Simulation && _world) {
 		_camera.begin();
 		_world->draw(_settings.render, _camera.getView(), _camera.getZoom());
+		if (!_pauseOpen) _brush.drawPreview(_camera, _settings.brush);
 		_camera.end();
-		_hud.draw(Hud::Frame{*_world, _clock, _camera, _settings, _gpuCompute});
+		_hud.draw(Hud::Frame{*_world, _clock, _camera, _settings,
+							 _brush.getMaterial(), _gpuCompute});
+		if (!_pauseOpen) _palette->draw();
 		if (_pauseOpen) {
 			DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
 						  raylib::Color(0, 0, 0, 120));

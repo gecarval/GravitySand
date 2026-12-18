@@ -19,14 +19,15 @@ SRC =	./classes/core/Object.cpp			\
 		./classes/ui/ContextMenu.cpp		\
 		./classes/ui/TabBar.cpp				\
 		./classes/ui/Checkbox.cpp			\
-		./classes/Particle.cpp				\
-		./classes/QuadTree.cpp				\
-		./classes/Gravity.cpp				\
 		./classes/game/GLFunctions.cpp		\
 		./classes/game/Random.cpp			\
 		./classes/game/Settings.cpp			\
 		./classes/game/SimClock.cpp			\
+		./classes/game/Substance.cpp		\
+		./classes/game/MaterialRegistry.cpp	\
 		./classes/game/World.cpp			\
+		./classes/game/Brush.cpp			\
+		./classes/game/MaterialPalette.cpp	\
 		./classes/game/CameraController.cpp	\
 		./classes/game/Notifications.cpp	\
 		./classes/game/SettingsPanel.cpp	\
@@ -44,10 +45,7 @@ INCS = -I./classes/							\
 
 LIBS = ./lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
 
-INCLUDES = ./classes/Particle.hpp	\
-		   ./classes/Gravity.hpp	\
-		   ./classes/QuadTree.hpp	\
-		   $(wildcard ./classes/core/*.hpp)	\
+INCLUDES = $(wildcard ./classes/core/*.hpp)	\
 		   $(wildcard ./classes/game/*.hpp)	\
 		   $(wildcard ./classes/ui/*.hpp)
 

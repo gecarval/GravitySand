@@ -14,12 +14,12 @@ CameraController::CameraController()
 }
 
 CameraController &CameraController::update(bool mouseOverUI,
-										   bool keyboardOverUI) {
+										   bool keyboardOverUI, bool wheelZoom) {
 	const float dt = GetFrameTime();
 	followScreenSize();
 	if (!mouseOverUI) {
 		panWithMouse();
-		zoomWithMouse();
+		if (wheelZoom) zoomWithMouse();
 	}
 	if (!keyboardOverUI) {
 		panWithKeyboard(dt);

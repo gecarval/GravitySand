@@ -35,7 +35,8 @@ class CameraController : public Object {
 	CameraController &operator=(const CameraController &other) = default;
 	~CameraController() noexcept override = default;
 
-	CameraController &update(bool mouseOverUI, bool keyboardOverUI);
+	CameraController &update(bool mouseOverUI, bool keyboardOverUI,
+							 bool wheelZoom);
 	CameraController &fitTo(raylib::Rectangle area);
 	CameraController &begin();
 	CameraController &end();
