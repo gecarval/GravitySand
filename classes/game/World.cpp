@@ -255,6 +255,8 @@ bool World::displace(std::size_t index, const Target &target, int dx, int dy) {
 		 targetChunk->cells[local(target.x, target.y)]);
 	Particle		  &mover = _particles[index];
 	Particle		  &fluid = _particles[other];
+	// The same material has the same density: it never swaps.
+	if (mover.material == fluid.material) return false;
 	const Substance::Properties &a = _materials.at(mover.material).getProperties();
 	const Substance::Properties &b = _materials.at(fluid.material).getProperties();
 	if (a.rigid || b.rigid || b.kind == Substance::Kind::Solid) return false;
