@@ -956,21 +956,69 @@ the gas scene is real cooling at ~80 ns per particle, bound by memory.
 ## M9: Baseline scenarios
 
 Goal: numbers for how gases and liquids behave now, so M10–M12 can show what
-changed.
+changed. Nothing here changes the simulation; it measures it.
 
-Tasks
-- [ ] Headless scenario tests that print numbers, recorded here:
-      - Gas in a sealed box: fill fraction and density by height.
-      - Gas leaking through a 1-cell gap: time to empty.
-      - Two gases of equal density: mixing over time.
-      - Steam plume shape over boiling water.
-      - U-tube: difference between the two arms over time.
-      - Dam break: front speed.
-      - Waterfall off a ledge: horizontal reach.
-      - A water drop in mid-air: does it hold together?
-      - Lava against water: spread speed.
-- [ ] The same tests run again after each milestone, with a toggle between
-      the old rules and the forces (M10), so both stay comparable.
+Where it goes
+- `tests/scenarios.cpp`, built and run by `make scenarios` (same sources
+  as `make scenes`, no GPU). `./scenarios` runs all of them;
+  `./scenarios <name>` runs one. Each prints a line per sample,
+  `<scenario> t=<s> <metric>=<value> ...`, then the ms per tick.
+- Only invariants are checked (no particle lost or doubled, grid
+  consistent): the numbers are recorded, not judged. M10–M12 add their
+  checks against these.
+- Fixed worlds with Wall edges, 60 ticks/s, the default seed, uniform
+  gravity down unless a scenario says otherwise, reactions off unless
+  needed. Materials are the built-in defaults; the mixing scenario loads
+  them plus a "Tracer" gas (Water vapour with another colour) from a file
+  it writes, through `MaterialRegistry::load`.
+- A `model` argument (`rules` now, `forces` from M10) runs the same setups
+  under either fluid model, so the tables below get a second column.
+
+Scenarios (setup → what is measured, at the listed times)
+- [ ] **Sealed box**: 64×48, 512 Water vapour cells as a block at the
+      bottom. At 5, 20, 60 s: gas count in each 8-row band from the top,
+      mean row, and the fraction of rows that hold any gas. Run with the
+      atmosphere on and off. (Today it packs against the ceiling; the M2
+      test expects that.)
+- [ ] **Leak through a gap**: a 64×48 stone chamber full of vapour inside
+      a 128×128 world, with one 1-cell hole in its ceiling. Time until 50%
+      and 90% of the gas is outside the chamber (cap 120 s), and the
+      count outside at 10, 30, 60 s.
+- [ ] **Mixing**: a 64×32 sealed box, Water vapour in the left half,
+      Tracer in the right half, atmosphere off. At 0, 5, 10, 20, 40 s: the
+      share of Tracer in the left half (0 = apart, 0.5 = mixed).
+- [ ] **Steam plume**: 128×128, a stone floor 4 rows thick, water 20 rows
+      deep on it, reactions on; the 16 floor cells in the middle get
+      `addHeat` every tick. At 10, 20, 30 s: vapour and cloud count, the
+      highest vapour row, and the plume's width (standard deviation of
+      vapour x above the water).
+- [ ] **U-tube**: a stone U with two arms 8 cells wide and 64 tall,
+      joined by a channel 8 tall at the bottom; water fills the left arm to
+      48 cells and the channel. At 0, 5, 10, 20, 40, 60 s: water surface
+      height in each arm and their difference. (No pressure today, so the
+      arms are expected not to level.)
+- [ ] **Dam break**: 200×64, a water block 40 wide and 48 tall against the
+      left wall, nothing holding it. At 0.5, 1, 2, 4 s: the front (the
+      rightmost water cell in the floor row) and its speed in cells/s.
+- [ ] **Waterfall**: 160×96, a stone ledge 40 cells long at height 48,
+      water spawned at its left end, 4 cells per tick for 10 s. At 2, 5,
+      10 s: where the falling water lands, as the mean x of water in the
+      floor row past the ledge's end, minus that end.
+- [ ] **Drop in mid-air**: a water disk of radius 10 at the top of a
+      64×160 world. At 0.25, 0.5, 1 s: the number of 8-connected water
+      clusters, the largest cluster's share of the water, and the disk's
+      width.
+- [ ] **Lava meets water**: 160×64, lava 20 deep in the left half, water
+      20 deep in the right half, nothing between them; reactions and heat
+      on. At 2, 5, 10 s: stone formed, vapour formed, and how far the lava
+      front has moved.
+- [ ] Record each scenario's numbers in a "Baseline (rules)" table here,
+      plus `make scenarios`' ms per tick, so a slowdown from M10 shows too.
+- [ ] README: one line for `make scenarios`.
+
+**Before starting** (from the M8.5 handoff): `make test SAN=1` passes on
+the current code; the atlas renderer and the frame-pacing change still
+need a look in a window (`make run`), which doesn't block M9.
 
 ## M10: Neighbour forces on the grid (core)
 

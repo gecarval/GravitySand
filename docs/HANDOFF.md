@@ -265,7 +265,8 @@ Build and measuring
 
 - `make test SAN=1`, then a manual pass with `make run` (atlas renderer,
   frame pacing, the Known gaps list), fixing what it finds.
-- M9 (baseline scenarios), then short-range neighbour forces on the grid
+- M9 (baseline scenarios; the roadmap now specifies all nine setups,
+  their metrics and `make scenarios`), then short-range neighbour forces on the grid
   particles (M10–M12): repulsion and a weak attraction from per-material
   values, with a small `mix` table for exceptions such as oil and water.
   Liquids get a pressure solve (the grid form of the repulsion), which must
