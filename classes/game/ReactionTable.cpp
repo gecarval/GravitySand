@@ -24,8 +24,8 @@ static constexpr const char *defaultReactions = R"({
     { "from": "Snow", "above": 1, "to": "Water", "heat": -1 },
     { "from": "Water vapour", "below": 60, "to": "Cloud", "minHeight": 20,
       "neighbours": 3 },
-    { "from": "Cloud", "above": 0, "emit": "Water", "chance": 0.002 },
-    { "from": "Cloud", "below": 0, "emit": "Snow", "chance": 0.002 },
+    { "from": "Cloud", "above": 0, "emit": "Water", "chance": 0.0005 },
+    { "from": "Cloud", "below": 0, "emit": "Snow", "chance": 0.0005 },
     { "from": "Lava", "touching": "Water", "to": "Stone",
       "otherTo": "Water vapour", "chance": 0.2, "heat": -600,
       "otherHeat": 100 }
