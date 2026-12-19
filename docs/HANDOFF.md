@@ -96,6 +96,13 @@ Bodies (M8)
 - Bodies reaching into each other must not pull as points (a ring around
   a planet blew apart).
 - `insertRaw` clears `Particle::body` (undo, file loads).
+- A body's momentum is the body's plus its grains' relative motion. The
+  scan hands every grain's velocity change to its body (`loseMomentum`,
+  applied in `applyBodyLoss` right after the scan); `impact` debits its
+  kicks. Excluding the grain's gravity from that credit made bodies gain
+  momentum: grains fall for several ticks before they land.
+- The two-disk test's centre-of-mass drift reads 0.50 cells: one disk
+  shifts a whole cell a tick before the other. Momentum stays about 0.
 
 Determinism and threads
 - The thread count must never change a result (`make test` checks 1 vs 4

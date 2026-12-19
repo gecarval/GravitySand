@@ -768,11 +768,20 @@ run the chosen paths and report them.
       its particles: water sloshing inside a planet moved the measured centre
       and drained the orbit (13% of its energy in 15 s). A relabel moves the
       position only by the change in members.
-- [x] Relabelling carries momentum over: a new body takes the mass-weighted
-      velocity of the bodies and loose particles it is made of, and the
-      identity (carried movement, position) of the old body that gave it the
-      most mass. Particles that change frame get their velocity adjusted;
-      the ones that hit something wake.
+- [x] Relabelling carries momentum over: a new body takes the momentum of
+      everything it is made of (old bodies, their grains' own motion in
+      them, loose particles), and the identity (carried movement, position)
+      of the old body that gave it the most mass. Every member's velocity is
+      re-expressed in the new frame; the ones that change by more than an
+      impact's worth wake.
+- [x] Fusing keeps inertia: whatever a body's grain gains or loses in the
+      scan (landing, crumbling, friction, its body's own gravity) goes to its
+      body right after the scan (`_bodyLoss`, fixed-point atomics, so the
+      result doesn't depend on the thread count). A moon hitting a planet
+      keeps the total momentum exactly, every tick, for sand and for rigid
+      stone (stone used to gain 95% from grains stuck with their old speed).
+      `impact` takes its kicks off the body again, so a wall or the other
+      body really absorbs them.
 - [x] Contact: another body in the way is a perfectly inelastic collision
       (both take the common velocity, each body's particles get what it
       lost, so the impact crumbles through the falling-sand rules; the next

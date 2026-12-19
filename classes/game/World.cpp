@@ -267,6 +267,7 @@ bool World::displace(std::size_t index, const Target &target, int dx, int dy) {
 	fluid.y = fromY;
 	mover.velocityX *= chance;
 	mover.velocityY *= chance;
+	loseMomentum(fluid, fluid.velocityX, fluid.velocityY);
 	fluid.velocityX = 0.0f;
 	fluid.velocityY = 0.0f;
 	fluid.state = static_cast<std::uint8_t>(
@@ -863,8 +864,23 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 			if (particle.still < 255) ++particle.still;
 			++scanState()->stepped;
 			applyGravity(local, particle);
+			if (particle.body == 0) {
+				_materials.at(particle.material)
+					.step(*this, static_cast<std::size_t>(index), local);
+				continue;
+			}
+			// Whatever a body's grain gains or loses here (its own body's
+			// gravity, landing, crumbling, friction) is the body's in
+			// return, so its momentum stays when grains fuse into it.
+			ScanState		 &state = *scanState();
+			const float		  inX = particle.velocityX;
+			const float		  inY = particle.velocityY;
+			const std::size_t dead = state.dead.size();
 			_materials.at(particle.material)
 				.step(*this, static_cast<std::size_t>(index), local);
+			if (state.dead.size() != dead) continue;
+			loseMomentum(particle, inX - particle.velocityX,
+						 inY - particle.velocityY);
 		}
 	}
 	return *this;
@@ -1029,6 +1045,7 @@ World &World::step(float dt, const Settings &settings) {
 	_timings.bodies = since(phase);
 	phase = Clock::now();
 	scanAll(context, settings);
+	applyBodyLoss();
 	_timings.scan = since(phase);
 	phase = Clock::now();
 	{

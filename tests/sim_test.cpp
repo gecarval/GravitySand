@@ -289,6 +289,19 @@ static void m8(const MaterialRegistry &m) {
 	  CHECK(touched > 0 && std::abs(took - expect) < 0.1 * expect, "two bodies didn't fall together in time (%.2f s vs %.2f s)", took, expect);
 	  CHECK(drift < 1.0, "momentum not conserved (centre of mass drifted %.2f cells)", drift);
 	  CHECK(consistent(w, "two bodies"), "two bodies inconsistent"); }
+	for (const size_t material : {sand, stone}) { // a moon hitting a planet keeps its momentum when they fuse
+	  Settings t; t.world = s.world; t.gravity = s.gravity; t.atmosphere = s.atmosphere; t.thermal = s.thermal; t.gravity.strength = 0.5f;
+	  World w(t.world, m); disk(w, material, 250, 100, 20); const size_t half = w.getParticleCount(); disk(w, material, 150, 100, 8); const size_t n = w.getParticleCount();
+	  for (size_t i = half; i < n; ++i) w.particle(i).velocityX = 20.f;
+	  // Bodies plus their grains' own motion in them, plus loose particles.
+	  auto momentum = [&]() { double p = 0, mass = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) { const Particle &q = w.particle(i); const World::Body *b = w.bodyOf(q); const double mm = m.at(q.material).getProperties().density;
+		  p += mm * (q.velocityX + (b ? b->velocityX : 0)); mass += mm; } return std::make_pair(p, mass); };
+	  const auto [p0, mass] = momentum(); double worst = 0;
+	  for (int k = 0; k < 900; ++k) { w.step(1.f / 60, t); worst = std::max(worst, std::abs(momentum().first - p0)); }
+	  const auto &bodies = w.getBodies(); const double v = bodies.size() == 1 ? bodies[0].velocityX : 0;
+	  printf("fuse (%s): %zu bodies, momentum %.0f -> %.0f (worst %.0f), body speed %.3f (expect %.3f)\n", material == sand ? "sand" : "stone", bodies.size(), p0, momentum().first, worst, v, p0 / mass);
+	  CHECK(bodies.size() == 1 && std::abs(v - p0 / mass) < 0.02 * p0 / mass, "fused body speed %.3f, expected %.3f", v, p0 / mass);
+	  CHECK(worst < 0.05 * p0, "momentum changed by %.0f of %.0f while fusing", worst, p0); }
 	{ // a body alone doesn't push itself
 	  World w(s.world, m); disk(w, sand, 200, 100, 20); const size_t n = w.getParticleCount(); const Group c0 = centreOf(w, 0, n);
 	  run(w, s, 2000, "alone"); const Group c = centreOf(w, 0, n);

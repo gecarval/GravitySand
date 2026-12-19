@@ -12,6 +12,7 @@
 #include "Profiler.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 
@@ -78,6 +79,7 @@ World &World::dissolveBodies() {
 	}
 	_bodies.clear();
 	_members.clear();
+	_bodyLoss.clear();
 	_bodiesLabelled = false;
 	return *this;
 }
@@ -98,16 +100,47 @@ World &World::updateBodies(const StepContext &context,
 		static_cast<std::uint64_t>(std::max(1.0f, gravity.bodyInterval));
 	if (!_bodiesLabelled || _tick - _labelTick >= interval) labelBodies();
 	gatherBodies();
+	_bodyLoss.assign(2 * _bodies.size(), 0);
 	if (_pendingOrbit) startOrbit(gravity.strength);
 	pullBodies(gravity);
 	return moveBodies(context);
 }
 
-// Finds the bodies again. A new body takes the velocity of the bodies (or
-// loose particles) it is made of, weighted by mass, so momentum carries
-// over; it keeps the identity, and the carried movement, of the old body
-// that gave it the most mass. Particles that change frame get their
-// velocity adjusted, and the ones that hit something wake up.
+// After the scan, what a body's grains lost becomes the body's: a grain
+// that lands on its body (or crumbles into it) keeps its momentum.
+World &World::applyBodyLoss() {
+	const std::size_t count = std::min(_bodies.size(), _bodyLoss.size() / 2);
+	for (std::size_t b = 0; b < count; ++b) {
+		Body &body = _bodies[b];
+		if (body.mass <= 0.0) continue;
+		body.velocityX += static_cast<float>(
+			static_cast<double>(_bodyLoss[2 * b]) / (_lossScale * body.mass));
+		body.velocityY += static_cast<float>(
+			static_cast<double>(_bodyLoss[2 * b + 1]) / (_lossScale * body.mass));
+	}
+	_bodyLoss.assign(_bodyLoss.size(), 0);
+	return *this;
+}
+
+// Scan threads add to the same body: integer atomics keep the sum exact and
+// independent of their order.
+void World::loseMomentum(const Particle &particle, float x, float y) {
+	if (particle.body == 0 || 2u * particle.body > _bodyLoss.size()) return;
+	if (x == 0.0f && y == 0.0f) return;
+	const double	   mass = massOf(_materials, particle) * _lossScale;
+	const std::size_t slot = 2u * (particle.body - 1u);
+	std::atomic_ref<std::int64_t>(_bodyLoss[slot])
+		.fetch_add(std::llround(mass * x), std::memory_order_relaxed);
+	std::atomic_ref<std::int64_t>(_bodyLoss[slot + 1])
+		.fetch_add(std::llround(mass * y), std::memory_order_relaxed);
+}
+
+// Finds the bodies again. A new body takes the momentum of everything it
+// is made of (bodies, their grains' own motion in them, loose particles),
+// so nothing is lost when lumps fuse; it keeps the identity, and the
+// carried movement, of the old body that gave it the most mass. Every
+// particle's velocity is re-expressed in the new frame, and the ones that
+// change by an impact's worth (or were loose) wake up.
 World &World::labelBodies() {
 	PROFILE_ZONE("labelBodies");
 	const std::size_t		   count = _particles.size();
@@ -185,15 +218,14 @@ World &World::labelBodies() {
 				body.mass += mass;
 				body.measuredX += mass * (particle.x + particle.offsetX);
 				body.measuredY += mass * (particle.y + particle.offsetY);
+				momentumX += mass * particle.velocityX;
+				momentumY += mass * particle.velocityY;
 				if (old[index] != 0) {
 					const Body &was = _bodies[old[index] - 1u];
 					momentumX += mass * was.velocityX;
 					momentumY += mass * was.velocityY;
 					if (share[old[index]] == 0.0) touched.push_back(old[index]);
 					share[old[index]] += mass;
-				} else {
-					momentumX += mass * particle.velocityX;
-					momentumY += mass * particle.velocityY;
 				}
 			}
 			std::uint16_t identity = 0;
@@ -220,19 +252,17 @@ World &World::labelBodies() {
 			}
 			const std::uint16_t id = static_cast<std::uint16_t>(bodies.size() + 1);
 			for (const std::size_t index : component) {
-				Particle &particle = _particles[index];
-				if (old[index] != identity || identity == 0) {
-					const float fromX =
-						old[index] != 0 ? _bodies[old[index] - 1u].velocityX : 0.0f;
-					const float fromY =
-						old[index] != 0 ? _bodies[old[index] - 1u].velocityY : 0.0f;
-					const float dx = fromX - body.velocityX;
-					const float dy = fromY - body.velocityY;
-					particle.velocityX += dx;
-					particle.velocityY += dy;
-					if (old[index] == 0 || std::hypot(dx, dy) > _impactSpeed)
-						particle.still = 0;
-				}
+				Particle   &particle = _particles[index];
+				const float fromX =
+					old[index] != 0 ? _bodies[old[index] - 1u].velocityX : 0.0f;
+				const float fromY =
+					old[index] != 0 ? _bodies[old[index] - 1u].velocityY : 0.0f;
+				const float dx = fromX - body.velocityX;
+				const float dy = fromY - body.velocityY;
+				particle.velocityX += dx;
+				particle.velocityY += dy;
+				if (old[index] == 0 || std::hypot(dx, dy) > _impactSpeed)
+					particle.still = 0;
 				particle.body = id;
 			}
 			bodies.push_back(body);
@@ -546,10 +576,13 @@ World &World::hitWall(std::size_t b, bool alongX) {
 	return impact(b, alongX ? lost : 0.0f, alongX ? 0.0f : lost);
 }
 
+// The kick is momentum the body already gave up (to the other body or the
+// wall), so it is taken off again as the grains hand it back on landing.
 World &World::impact(std::size_t b, float dx, float dy) {
 	if (std::hypot(dx, dy) < _impactSpeed) return *this;
 	for (const std::size_t index : _members[b]) {
 		Particle &particle = _particles[index];
+		loseMomentum(particle, -dx, -dy);
 		particle.velocityX += dx;
 		particle.velocityY += dy;
 		particle.still = 0;

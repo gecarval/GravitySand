@@ -213,6 +213,9 @@ class World : public Object {
 	bool												_scanParallel;
 	std::vector<Body>									_bodies;
 	std::vector<std::vector<std::size_t>>				_members;
+	// Momentum each body's grains lost this tick, x then y per
+	// body, in fixed point so the sum doesn't depend on the thread count.
+	std::vector<std::int64_t>							_bodyLoss;
 	bool												_bodiesLabelled;
 	std::uint64_t										_labelTick;
 	std::size_t											_bodyMinCells;
@@ -243,6 +246,7 @@ class World : public Object {
 	static constexpr float		 _impactSpeed = 1.0f;
 	static constexpr int		 _bodyReach = 2;
 	static constexpr std::size_t _maxBodies = 65535;
+	static constexpr double		 _lossScale = 65536.0;
 
 	// What one chunk's scan writes that isn't in the grid: its own random
 	// stream, counters, the gravity of the particle being stepped, its chunk
@@ -340,6 +344,8 @@ class World : public Object {
 	World			  &collideBodies(std::size_t a, std::size_t b);
 	World			  &hitWall(std::size_t body, bool alongX);
 	World			  &impact(std::size_t body, float dx, float dy);
+	void			   loseMomentum(const Particle &particle, float x, float y);
+	World			  &applyBodyLoss();
 	World			  &dissolveBodies();
 	World			  &startOrbit(float g);
 	World			  &lift(std::int32_t x, std::int32_t y);
