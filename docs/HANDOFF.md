@@ -1,10 +1,11 @@
 # Handoff: where GravitySand stands
 
-Branch `feat/falling-sand-engine`. Milestones M0–M6 in `docs/ROADMAP.md` are
+Branch `feat/falling-sand-engine`. Milestones M0–M8 in `docs/ROADMAP.md` are
 done, and so is the M5 "later" list except the GPU falling-sand step (the
-roadmap says why it was left). After M6 came the multithreaded scan and heat
-pass, the GPU tree build (LBVH), GPU heat and air resistance. The roadmap
-holds the decisions and edge cases per milestone; `README.md` has the build,
+roadmap says why it was left). After M8 came a momentum fix for fusing
+bodies, a GLSL 3.30 fix for the GPU tree shader, most of M8.5
+(performance, now postponed) and slower rain. The roadmap holds the
+decisions and edge cases per milestone; `README.md` has the build,
 controls, tests and the benchmark tables.
 
 ## Run and test
@@ -15,24 +16,40 @@ controls, tests and the benchmark tables.
 - `make test`: headless simulation tests (`tests/sim_test.cpp`).
   `make test SAN=1`: the same under ASan/UBSan (~8 min).
 - `make gputest`: GPU checks (field, tree, heat, fallbacks) through a
-  surfaceless EGL context (`tests/HeadlessGL.hpp`), no window. It exits 0
-  with a note on a machine without compute.
+  surfaceless EGL context (`tests/HeadlessGL.hpp`), no window. It runs
+  twice: as GL 4.3 (`#version 430`) and with `GPU_GLSL330=1`, which
+  compiles every shader the way the game window does (`#version 330` + ARB
+  extensions). It exits 0 with a note on a machine without compute.
+- `make scenes` (M8.5): three n-body scenes (solids, planet + vapour, gas
+  only) at four sizes up to ~460k particles; ms per tick by phase and the
+  worst tick. `./scenes <scene> <radius> <ticks>` prints one JSON line.
+  Timings move by a few ms between runs on this machine: compare the best
+  of 3 runs, and rebuild `scenes` first (`make scenes` does).
+- `make profile`: the same scenes under callgrind, single-threaded, top
+  functions inside `World::step`.
 - `make bench`: CPU vs GPU and 1 vs N threads at 10k / 100k / 1M particles.
   GPU timings move a lot with the GPU's clock: run it twice, and not while
   something else loads the machine.
 - Config in `config/` (git-ignored): `settings.json` (autosaved on quit
   unless it was broken at load), `materials.json` and `reactions.json`
-  (written from the built-in defaults when missing). Delete a file to get
-  the defaults back. Saved worlds go to `saves/*.gsnd` (git-ignored).
+  (written from the built-in defaults when missing). The game reads these
+  files, not the defaults: a change to a built-in default must also be made
+  in the local file (or the file deleted to regenerate it). Saved worlds go
+  to `saves/*.gsnd` (git-ignored).
 
 ## A tick
 
-`World::step`: `contextFor` (settings, uniform gravity, and with n-body or
-attractors `prepareGravity`: block masses, tree, field per block) →
-`scanAll` (falling-sand rules, 4 checkerboard passes, multithreaded) →
-`diffuseHeat` (multithreaded, or GPU when chosen) → `react` (sequential) →
-`despawnFar` / `settleChunks` → `recordTracked`. `getTimings()` has the
-milliseconds of each phase; the overlay (F3) shows them.
+`World::step`: every 120 ticks (16k+ particles) `sortParticles` puts the
+pool in chunk and cell order → `contextFor` (settings, uniform gravity, and
+with n-body or attractors `prepareGravity`: block masses for awake chunks,
+tree, field per block for due chunks, surface level every 10 ticks) →
+`updateBodies` (label every `bodyInterval` ticks, gather only when needed,
+pull, move) → `scanAll` (falling-sand rules, 4 checkerboard passes,
+multithreaded) → `applyBodyLoss` → `diffuseHeat` (multithreaded, or GPU
+when chosen) → `react` (sequential) → `despawnFar` / `settleChunks` →
+`recordTracked`. `getTimings()` has the milliseconds of each phase; the
+overlay (F3) shows them. `App` runs ticks through `SimClock`, which stops
+catching up after one tick period of real time per frame.
 
 ## Code map (`classes/game/`)
 
@@ -42,34 +59,43 @@ milliseconds of each phase; the overlay (F3) shows them.
   generated from it. `loadText` / `dumpText` take a section filter (world
   files carry only time, world, gravity, atmosphere, thermal). `Keymap`
   lives in it and is saved under `"keys"`.
-- `World` (`World.cpp`): chunked grid, particle pool (swap-remove), movement
-  (`travel`, `tryMove`, `displace`), sleep, the 4-pass scan (`scanAll`,
-  `createScanRing`, `takeSnapshots`, `eraseDead`), presets, drawing.
-- `WorldThermal.cpp`: heat (`diffuseHeat` in gather form, GPU job packing,
-  `heatCode`), reactions (`react`, `tryReaction`, `convert`), heat brush.
-- `WorldGravity.cpp`: block masses, tree build (CPU, or on the GPU via
-  `FieldEvaluator::evaluateMasses`), field evaluation per block with the
-  Auto / CPU / GPU choice and compare mode, `localGravity`, attractors,
+- `World` (`World.cpp`): chunked grid, particle pool (swap-remove,
+  `sortParticles`), movement (`travel`, `tryMove`, `displace`), sleep, the
+  4-pass scan (`scanAll`, `createScanRing`, `takeSnapshots`, `eraseDead`),
+  presets, drawing (chunk pixels go into shared atlas textures:
+  `colourPixels` in parallel, `uploadPixels`, `atlasSource`).
+- `WorldThermal.cpp`: heat (`diffuseHeat` in gather form, per-material-pair
+  coefficient table, `heatChunks`, GPU job packing), reactions (`react`,
+  `tryReaction`, `convert`), heat brush.
+- `WorldGravity.cpp`: block masses (`aggregateMass`, parallel per chunk),
+  tree build (CPU, or on the GPU via `FieldEvaluator::evaluateMasses`),
+  field evaluation per block with the Auto / CPU / GPU choice and compare
+  mode, `sampleField` / `localGravity`, `findSurfacePotential`, attractors,
   gravity overlays.
-- `WorldBodies.cpp`: body motion (M8): labelling (`labelBodies`), members
-  and centres (`gatherBodies`), pull between bodies (`pullBodies`), whole-
-  body shifts (`moveBodies`, `shiftBody`), collisions, the Binary orbit.
+- `WorldBodies.cpp`: body motion (M8): labelling (`labelBodies`: parallel
+  flood fill per chunk, border links, union-find, numbering), members and
+  centres (`gatherBodies`), momentum hand-over (`loseMomentum`,
+  `applyBodyLoss`), pull between bodies (`pullBodies`), whole-body shifts
+  (`moveBodies`, `shiftBody`), collisions, the Binary orbit.
 - `WorldIO.cpp`: `.gsnd` files (`save`, `readFile`, `restore`), stroke undo,
   particle tracking for the inspector.
 - `Substance` → `Solid` / `Liquid` / `Gas`: per-material rules (named so
   because raylib has a global `struct Material`). `Particle`: 40-byte POD.
-- `MaterialRegistry`, `ReactionTable`: the JSON-driven materials and rules.
-- `GravityField`: flat CPU quadtree (`build`, `at`, `direct`).
-  `FieldEvaluator` / `HeatEvaluator`: the interfaces `World` uses for the
-  GPU, so the simulation never includes GL.
+- `MaterialRegistry`, `ReactionTable`: the JSON-driven materials and rules
+  (built-in defaults in their `.cpp`).
+- `GravityField`: flat CPU quadtree (`build` → `buildRange`, top-down by
+  partitioning; `at`, `direct`). `FieldEvaluator` / `HeatEvaluator`: the
+  interfaces `World` uses for the GPU, so the simulation never includes GL.
 - `GpuGravity` (field walk on the CPU's tree), `GpuTree` (LBVH: Morton,
   radix sort, Karras, bottom-up, walk), `GpuHeat` (heat substeps).
-  `GLFunctions`: the compute function loader.
+  `GLFunctions`: the compute function loader and shader header.
 - `Brush` (paint / heat / cool / inspect, strokes for undo), `Hud` (overlay,
   status bar, legend, help, inspector), `SettingsPanel` (tabs, Materials,
   Reactions), `CameraController`, `Keymap`, `SimClock`, `Random`,
   `Notifications`, `Heatmap`, `MaterialPalette`, `Menus`.
 - `classes/core/Profiler.hpp`: Tracy macros, empty without `PROFILE=1`.
+- `tests/scenes.cpp`: the M8.5 scenes. `docs/profiles/`: the HTML tick
+  profile M8.5 started from (2026-12-19).
 
 ## Things that bit us (don't undo them)
 
@@ -101,7 +127,16 @@ Bodies (M8)
   applied in `applyBodyLoss` right after the scan); `impact` debits its
   kicks. Excluding the grain's gravity from that credit made bodies gain
   momentum: grains fall for several ticks before they land.
-- The two-disk test's centre-of-mass drift reads 0.50 cells: one disk
+- Relabelling sums every member's full momentum and re-frames every
+  member, including the body that keeps its identity; skipping that left
+  rigid grains with stale speeds (a stone moon nearly doubled momentum).
+- Labelling numbers bodies in the order their first cell appears (sorted
+  chunks, then cells), whatever the threads do; keep that when changing it.
+- `_members` are gathered again only after labelling or when `_layout`
+  changed. Anything that moves particles between pool slots or changes a
+  material must bump `_layout` (`remove`, `eraseDead`, `convert`,
+  `insertRaw`, `sortParticles` do).
+- The two-disk test's centre-of-mass drift reads 0.49 cells: one disk
   shifts a whole cell a tick before the other. Momentum stays about 0.
 
 Determinism and threads
@@ -110,12 +145,20 @@ Determinism and threads
   touches use `world.random()` (a per-chunk stream during the scan),
   `remove()` (deferred during the scan) and `probeFar()` for reads past
   `_farLimit`. Never `_random` directly on the scan path.
+- Parallel sums over particles use a fixed number of index slices (64)
+  added in slice order (`gatherBodies`, `labelBodies`), never a reduction
+  whose order depends on the thread count. Body momentum hand-over uses
+  fixed-point integer atomics for the same reason.
 - Iterate chunks with `sortedChunks()` wherever order changes a result;
   hash-map order made loaded worlds drift from the saved ones.
 - `findChunk()`'s cache is thread-local and keyed by `_generation` (changes
   when chunks are freed). `Chunk::count`, `changed`, `active`, `pixelsDirty`
   are atomics. The chunk map must not grow during the scan.
-- Every OpenMP loop on the simulation uses `num_threads(_scanThreads)`.
+- The scan and heat loops use `num_threads(_scanThreads)`. The loops added
+  in M8.5 (`aggregateMass`, `labelBodies`, `gatherBodies`,
+  `sortParticles`, field evaluation) use OpenMP's default thread count, so
+  the Threads setting doesn't limit them yet; results don't depend on it
+  either way. Add `num_threads(_scanThreads)` to them if that matters.
 - Displacement in the scan reads the gravity of the particle being stepped
   from `ScanState` (set by `applyGravity`), not from `_downX/_downY`.
 
@@ -124,14 +167,29 @@ Heat and reactions
   carries the "reacted" mark across swap-removes.
 - Heat only exchanges with particles whose chunk is processed (`heatMark`),
   or energy leaks; wrap edges make every chunk count.
+- Awake chunks without heat activity are checked every 4 ticks, not every
+  tick; dropping the awake rule entirely would miss hot sand landing in
+  cold water (both sides look quiet until they touch).
 - A NaN temperature is reset before the exchange, or it spreads.
+- Clouds rain or snow with a 0.0005 chance per tick (~33 s per cloud cell);
+  each emit removes the cloud cell, so total water stays constant.
+
+Staggered work (M8.5)
+- Awake chunks re-evaluate their field every 3 ticks, quiet ones every 30;
+  the surface level is found every 10 ticks. Auto then uses the GPU field
+  on fewer ticks (619 of 900 in the GPU world test): some ticks fall under
+  the 2048-sample threshold, where the CPU is cheaper.
 
 Files, undo, tracking
 - `restore()` puts the `still` counters back after placing everything
-  (`place()` wakes neighbours). `remove()` / `eraseDead()` keep `_tracked`
-  valid; any new way of moving particles between pool slots must too.
+  (`place()` wakes neighbours). `remove()` / `eraseDead()` /
+  `sortParticles()` keep `_tracked` valid; any new way of moving particles
+  between pool slots must too.
 
 GPU
+- The game window is a GL 3.3 context: compute shaders compile as
+  `#version 330` with ARB extensions, so no GLSL 4.x built-ins (`findMSB`
+  broke every GPU path). `make gputest` checks that path.
 - GLSL reserves `half` and `common`. GPU buffers only grow: pass counts as
   uniforms, never use `.length()` of an SSBO array.
 - `GravityField::Node` (44 bytes) is uploaded as is; keep the
@@ -142,21 +200,36 @@ GPU
 - The GPU tree (LBVH) differs from the CPU quadtree by the Barnes–Hut error
   (~1–5%), not by rounding; compare-mode thresholds must allow that.
 
-Build
+Drawing
+- Chunk pixels live in 2048×2048 atlases (`_atlases`, a slot per chunk,
+  `_freeSlots` when chunks are freed) drawn grouped by atlas. Source
+  rectangles are inset by 1/100 texel so nearest sampling never reads a
+  neighbouring slot. Every awake chunk is marked dirty each tick
+  (`settleChunks`); colouring is parallel, uploads stay on the main thread.
+
+Build and measuring
 - `-Werror=reorder`: a constructor's initialiser list must follow the
   member order in the header (`World`, `Chunk`); add new members where the
-  initialiser list expects them.
+  initialiser list expects them (or give them default member initialisers).
 - `Settings` is non-copyable; tests copy the sub-structs.
+- A stale `scenes` binary once made two experiments look useless: rebuild
+  before measuring.
 
 ## Known gaps
 
 - Nothing added since M3 has run in a real window: the heat / cool /
   inspect tools, Heat, Reactions and Gravity tabs, attractor menu, gravity
   overlays, Compute tab, body overlay and "Colour by: Body", the Binary
-  preset, F1 help, inspector panel and follow, save /
-  load menus, drag and drop, and the GPU path on raylib's GL 3.3 context
-  (only the headless 4.3 context ran the shaders). A manual pass with
-  `make run` is the most useful next step.
+  preset, F1 help, inspector panel and follow, save / load menus, drag and
+  drop. Since this handoff also: the atlas renderer (check for seams between
+  chunks when zoomed out, all colour modes, painting, loading) and the
+  `SimClock` change (a slow world should run in slow motion at a steady
+  frame rate, with "behind" in the HUD).
+- M8.5 targets not met (400k particles, 4 threads; see the roadmap table):
+  solids 20 ms per tick (target 16), planet + vapour 47 (25), gas only 18
+  (10). What's left: moving gas in the scan (~33 ms in planet + vapour,
+  needs M12's forces), sand settling (~9.5 ms in solids), heat in the gas
+  scene (real cooling, memory-bound). Postponed by the user.
 - GPU heat works but is slower than the multithreaded CPU pass at every
   size; Auto keeps heat on the CPU.
 - N-body worlds match the saved run closely after loading, not bit for bit
@@ -169,37 +242,40 @@ Build
 
 ## Status at the last handoff (2026-12-19)
 
-- Committed and pushed: Part 2 plan, M7, M8, the stable debug overlay.
-  `make test`, `make test SAN=1` and `make gputest` pass on that commit.
-- Not run yet: `make bench`. It has new rows for the body phase (two bodies
-  at 10k / 100k / 1M, finding bodies every 10 ticks and every tick); put the
-  numbers in the README. The gravity rows now run with body motion off, so
-  they stay comparable with the old table.
-- Not tried in a window: everything listed under Known gaps, plus the
-  overlay width fix.
-- Pushing: SSH to GitHub is refused on this machine; push over HTTPS with
-  `git -c credential.helper='!gh auth git-credential' push
-  https://github.com/gecarval/GravitySand feat/falling-sand-engine`.
-- How the user works: one milestone at a time, a commit and push only when
-  asked, no AI attribution in commits, minimal comments, and when asked to
-  plan, edit the docs only (no builds or experiments).
+- Committed and pushed, up to `db6b26b`: the momentum fix, the GLSL 3.30
+  shader fix, M8.5 (tooling, gravity, bodies, scan, heat, particle sorting,
+  tree build, atlas drawing, frame pacing) and slower rain. `make test`
+  and `make gputest` pass on it.
+- Not run since the momentum fix: `make test SAN=1` (much of the bodies and
+  gravity code is new and parallel; worth a run). `make bench` still has
+  unrecorded rows for the body phase; put the numbers in the README.
+- Not tried in a window: everything under Known gaps.
+- Pushing: SSH to GitHub is refused from the agent's shell; push over HTTPS
+  with `git -c credential.helper='!gh auth git-credential' push
+  https://github.com/gecarval/GravitySand.git feat/falling-sand-engine`, then
+  fetch the same way into `refs/remotes/origin/feat/falling-sand-engine`
+  (`origin` is an SSH URL) so `git status` is right.
+- How the user works: one milestone at a time, a commit and push per
+  finished step, no AI attribution in commits, minimal comments, and when
+  asked to plan, edit the docs only (no builds or experiments). They play
+  the game while you work; ask them for a `make run` check when a change
+  can't be seen headlessly.
 
 ## Next steps (pick one)
 
-- Part 2 of `docs/ROADMAP.md` (M7–M14): M7 (compute switches) and M8
-  (bodies attract each other) are done. Next is M9 (baseline scenarios),
-  then short-range neighbour forces on the grid particles (M10–M12):
-  repulsion and a weak attraction from per-material values, with a small
-  `mix` table for exceptions such as oil and water. Liquids get a pressure
-  solve (the grid form of the repulsion), which must stay fast: multigrid,
-  warm start, awake liquid only. No second particle pool, and no
-  ParticleLifeCpp attraction table: that project is only a source of code
-  (neighbour-sum loop, GPU scaffolding).
-
-- The manual pass above, fixing what it finds.
+- `make test SAN=1`, then a manual pass with `make run` (atlas renderer,
+  frame pacing, the Known gaps list), fixing what it finds.
+- M9 (baseline scenarios), then short-range neighbour forces on the grid
+  particles (M10–M12): repulsion and a weak attraction from per-material
+  values, with a small `mix` table for exceptions such as oil and water.
+  Liquids get a pressure solve (the grid form of the repulsion), which must
+  stay fast: multigrid, warm start, awake liquid only. No second particle
+  pool, and no ParticleLifeCpp attraction table: that project is only a
+  source of code (neighbour-sum loop, GPU scaffolding).
+- M8.5 leftovers when performance comes back: block masses updated on
+  `place` / `unplace`, each block's finished pull stored so particles skip
+  `gravityFrom`, skipping relabelling when nothing changed, and a field
+  refresh driven by mass change.
 - The GPU falling-sand step (roadmap M5 "later"): only worth it if the whole
   simulation state moves to the GPU; the heat experiment shows per-tick
   copies eat the gain.
-- Cheaper CPU candidates (not profiled yet; Tracy would tell): block-mass
-  aggregation and the surface percentile at 1M particles, the O(N)
-  reaction and ground-height passes every tick.
