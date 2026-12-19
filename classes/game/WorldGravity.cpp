@@ -77,6 +77,18 @@ World &World::evaluateFields() {
 		if (chunk->awake > 0 || !chunk->hasField || refresh)
 			due.push_back(chunk);
 	}
+	// Empty chunks next to awake ones get a field too: particles can cross
+	// into them during the scan.
+	for (Chunk *chunk : sortedChunks()) {
+		if (chunk->count != 0 || chunk->hasField) continue;
+		bool nearAwake = false;
+		for (int dy = -1; dy <= 1 && !nearAwake; ++dy)
+			for (int dx = -1; dx <= 1 && !nearAwake; ++dx) {
+				const Chunk *near = findChunk(chunk->chunkX + dx, chunk->chunkY + dy);
+				nearAwake = near != nullptr && near->awake > 0 && near->count > 0;
+			}
+		if (nearAwake) due.push_back(chunk);
+	}
 	for (Chunk *chunk : due) {
 		chunk->fieldX.resize(blocks);
 		chunk->fieldY.resize(blocks);
@@ -131,23 +143,35 @@ World &World::evaluateFields() {
 	if (wantGpu && _evaluator == nullptr)
 		_compute.reason = "CPU (GPU unavailable)";
 	if ((wantGpu || _compareCompute) && _evaluator != nullptr && count > 0) {
+		const double originX = _gpuTree ? _treeOriginX : _gravity.getOriginX();
+		const double originY = _gpuTree ? _treeOriginY : _gravity.getOriginY();
 		std::vector<FieldEvaluator::Point> points(count);
 		for (std::size_t job = 0; job < count; ++job) {
 			const auto [x, y] = centre(job);
-			points[job] = {static_cast<float>(x - _gravity.getOriginX()),
-						   static_cast<float>(y - _gravity.getOriginY())};
+			points[job] = {static_cast<float>(x - originX),
+						   static_cast<float>(y - originY)};
 		}
 		std::string reason;
-		if (_evaluator->evaluate(_gravity, points, gpu, reason)) {
+		const bool	done =
+			_gpuTree ? _evaluator->evaluateMasses(_masses, _attractors, _params,
+												  originX, originY, points, gpu,
+												  reason)
+					 : _evaluator->evaluate(_gravity, points, gpu, reason);
+		if (done) {
 			if (wantGpu) {
 				_compute.usedGpu = true;
-				_compute.reason = "GPU";
+				_compute.reason = _gpuTree ? "GPU (tree built on the GPU)" : "GPU";
 			}
 		} else {
 			gpu.clear();
 			if (wantGpu) _compute.reason = "CPU (GPU failed: " + reason + ")";
 		}
 	}
+	if ((!_compute.usedGpu || _compareCompute) && !_cpuTreeBuilt) {
+		_gravity.build(_masses, _attractors, _params);
+		_cpuTreeBuilt = true;
+	}
+	_compute.gpuTree = _compute.usedGpu && _gpuTree;
 	if (!_compute.usedGpu || _compareCompute) runCpu();
 	// Compare mode: the largest difference between the two, relative to the
 	// RMS pull, so it reads the same at any G.
@@ -260,8 +284,6 @@ World &World::prepareGravity(const Settings &settings) {
 	PROFILE_ZONE("prepareGravity");
 	const auto				 start = std::chrono::steady_clock::now();
 	const Settings::Gravity &gravity = settings.gravity;
-	_computeMode = settings.debug.getCompute();
-	_compareCompute = settings.debug.compareCompute;
 	_masses.clear();
 	if (gravity.nbody) {
 		const std::vector<Chunk *> chunks = sortedChunks();
@@ -279,9 +301,33 @@ World &World::prepareGravity(const Settings &settings) {
 							chunk->blockY[block],
 						chunk->blockMass[block]});
 	}
-	_gravity.build(_masses, _attractors,
-				   GravityField::Params{gravity.strength, gravity.theta,
-										gravity.softening});
+	_params = GravityField::Params{gravity.strength, gravity.theta,
+								   gravity.softening};
+	// With the GPU path and enough masses the GPU builds the tree itself;
+	// the CPU tree is only built when something needs it (compare mode,
+	// the tree overlays, or a GPU failure).
+	_gpuTree = gravity.nbody && _evaluator != nullptr && !_masses.empty() &&
+			   (_computeMode == Settings::Compute::Gpu ||
+				(_computeMode == Settings::Compute::Auto &&
+				 _masses.size() >= _gpuMinMasses));
+	const bool needCpuTree = !_gpuTree || _compareCompute ||
+							 settings.render.showTree ||
+							 settings.render.showMassCentres;
+	if (_gpuTree) {
+		double minX = _masses.front().x, maxX = minX;
+		double minY = _masses.front().y, maxY = minY;
+		for (const GravityField::Mass &mass : _masses) {
+			minX = std::min(minX, mass.x);
+			maxX = std::max(maxX, mass.x);
+			minY = std::min(minY, mass.y);
+			maxY = std::max(maxY, mass.y);
+		}
+		_treeOriginX = std::floor((minX + maxX) * 0.5 / _blockSize) * _blockSize;
+		_treeOriginY = std::floor((minY + maxY) * 0.5 / _blockSize) * _blockSize;
+	}
+	_gravity.build(needCpuTree ? _masses : std::vector<GravityField::Mass>{},
+				   _attractors, _params);
+	_cpuTreeBuilt = needCpuTree;
 	evaluateFields();
 	findSurfacePotential();
 	_gravityMs = std::chrono::duration<float, std::milli>(
@@ -429,9 +475,16 @@ World &World::applyGravity(StepContext &local, Particle &particle) {
 	local.down = gravity.down;
 	local.hasDown = gravity.hasDown;
 	local.height = gravity.height;
-	_hasDown = gravity.hasDown;
-	_downX = -gravity.upX;
-	_downY = -gravity.upY;
+	ScanState *state = scanState();
+	if (state == nullptr) {
+		_hasDown = gravity.hasDown;
+		_downX = -gravity.upX;
+		_downY = -gravity.upY;
+	} else {
+		state->hasDown = gravity.hasDown;
+		state->downX = -gravity.upX;
+		state->downY = -gravity.upY;
+	}
 	return *this;
 }
 

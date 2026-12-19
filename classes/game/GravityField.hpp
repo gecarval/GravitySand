@@ -94,6 +94,20 @@ class FieldEvaluator {
 	};
 
 	virtual ~FieldEvaluator() = default;
+	// Builds the tree from the masses itself (on the GPU) and evaluates it.
+	// Masses and points are relative to (originX, originY).
+	virtual bool evaluateMasses(const std::vector<GravityField::Mass> &masses,
+								const std::vector<GravityField::Mass> &attractors,
+								const GravityField::Params			&params,
+								double originX, double originY,
+								const std::vector<Point>			  &points,
+								std::vector<GravityField::Sample>	  &samples,
+								std::string						  &reason) {
+		(void)masses, (void)attractors, (void)params, (void)originX,
+			(void)originY, (void)points, (void)samples;
+		reason = "can't build the tree";
+		return false;
+	}
 	virtual bool evaluate(const GravityField					 &field,
 						  const std::vector<Point>				 &points,
 						  std::vector<GravityField::Sample>		 &samples,

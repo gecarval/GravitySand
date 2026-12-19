@@ -60,6 +60,8 @@ Settings::Settings() {
 	number(timeSection, "sleepTicks", "Sleep after (ticks at rest)",
 		   time.sleepTicks, 1, 250, 1)
 		.visible = [this] { return time.particleSleep; };
+	number(timeSection, "threads", "Simulation threads (0 = all cores)",
+		   time.threads, 0, 64, 1);
 
 	Section &worldSection = addSection("world", "World");
 	const auto isFixed = [this] {
@@ -105,6 +107,9 @@ Settings::Settings() {
 		   gravity.uniformAngle, 0, 360, 1);
 	number(gravitySection, "maxSpeed", "Max speed (cells per tick)",
 		   gravity.maxSpeed, 1, 32, 1);
+	number(gravitySection, "airResistance",
+		   "Air resistance (heavier falls faster, 0 = vacuum)",
+		   gravity.airResistance, 0, 1, 0.005f);
 	toggle(gravitySection, "nbody", "N-body gravity (Barnes-Hut)",
 		   gravity.nbody);
 	const auto hasNbody = [this] { return gravity.nbody; };

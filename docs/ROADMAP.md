@@ -490,14 +490,45 @@ empty tree once walked the previous tick's nodes through `.length()`).
   falling-sand scan (single-threaded) dominates the tick, then mass
   aggregation and the tree build.
 
-**Later**
-- [ ] Build the tree on the GPU (Morton codes + radix sort + LBVH, Karras
-      2012), so the masses never come back to the CPU.
-- [ ] Margolus / checkerboard CA passes and heat diffusion as compute
-      shaders, then write the chunk textures from compute. CPU code stays
-      the reference and fallback.
-- [ ] Multithread the CPU scan over checkerboard chunks (parked since M1);
-      it is now the biggest cost at 1M particles.
+**Later** (done after M6, except the GPU falling-sand step)
+- [x] Multithreaded scan: chunks in four checkerboard passes; chunks of one
+      pass are two apart and a particle writes at most `W = max speed + max
+      fluidity + 4` cells from itself, so with `2W ≤ chunk size` they run in
+      parallel. Each chunk has its own random stream seeded by (seed, tick,
+      chunk), removals wait for the end of the pass, a liquid's look-ahead
+      past `W` reads a start-of-tick occupancy snapshot, and Infinite worlds
+      create the chunks around awake ones before the passes. The pass
+      structure is the same for any thread count, so **the result is
+      identical with 1 or N threads** (tested in Fixed, Infinite and n-body
+      worlds, and saved worlds still replay exactly). 479 → 207 ms per tick
+      at 1M particles on 4 threads. "Simulation threads" in the Time tab.
+- [x] Heat diffusion multithreaded in gather form (each particle sums the
+      flow from its four sides; j's share is exactly −i's, so energy is
+      still conserved and the thread count doesn't matter): 56 → 23 ms at
+      1M particles.
+- [x] The tree built on the GPU (`GpuTree`, LBVH after Karras 2012): Morton
+      codes, a 4-pass radix sort, Karras hierarchy, bottom-up centres of mass
+      with atomic counters, and a binary-tree walk with the same opening
+      rule on tight boxes. As accurate as the CPU quadtree (θ 0.6: 1.6% /
+      4.7% mean / worst force error vs 1.9% / 5.9%), 70k masses in ~3 ms.
+      Used on the GPU path from 16k masses; the CPU tree is then only built
+      for compare mode, the tree overlays or a fallback.
+- [x] Heat diffusion as a compute shader (`GpuHeat`): the chunk grids and
+      the codes of the cells just outside each chunk go up, substeps run as
+      ping-pong dispatches, only temperatures come back. Matches the CPU
+      pass to 0.00006 °C per tick. **Slower than the multithreaded CPU pass
+      at every size** (packing and copying cost more than they save), so Auto
+      keeps heat on the CPU.
+- [ ] The falling-sand step itself on the GPU (Margolus passes, every
+      material rule in GLSL, chunk textures written from compute). Not done:
+      it would mean a second implementation of every rule that behaves
+      differently and gives up same-seed determinism on that path, and
+      the heat experiment shows the per-tick copies would eat much of the
+      gain unless the whole simulation state lived on the GPU.
+
+**Also after M6**: air resistance (Gravity tab): quadratic drag over
+density, so the terminal speed grows with √density and lava outfalls sand,
+sand outfalls snow; 0 is a vacuum where everything falls alike (tested).
 
 ## M6: Tools, persistence and polish ✅
 

@@ -1,12 +1,14 @@
 #ifndef GPUGRAVITY_HPP
 #define GPUGRAVITY_HPP
 
+#include "GpuTree.hpp"
 #include "GravityField.hpp"
 #include "Object.hpp"
 
 #include <GL/glcorearb.h>
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +31,7 @@ class GpuGravity : public Object, public FieldEvaluator {
 	GLint		_maxBlockBytes;
 	std::string _error;
 	float		_lastMs;
+	std::unique_ptr<GpuTree> _tree;
 
 	static constexpr unsigned _groupSize = 64;
 
@@ -45,6 +48,13 @@ class GpuGravity : public Object, public FieldEvaluator {
 	bool evaluate(const GravityField &field, const std::vector<Point> &points,
 				  std::vector<GravityField::Sample> &samples,
 				  std::string						&reason) override;
+
+	bool evaluateMasses(const std::vector<GravityField::Mass> &masses,
+						const std::vector<GravityField::Mass> &attractors,
+						const GravityField::Params &params, double originX,
+						double originY, const std::vector<Point> &points,
+						std::vector<GravityField::Sample> &samples,
+						std::string &reason) override;
 
 	bool			   isReady() const noexcept;
 	const std::string &getError() const noexcept;

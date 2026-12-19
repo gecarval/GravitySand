@@ -40,6 +40,10 @@ App::App(raylib::Window &window)
 		if (!_gpu->isReady())
 			_notes.push(Notifications::Level::Warning,
 						"GPU gravity unavailable: " + _gpu->getError());
+		_gpuHeat = std::make_unique<GpuHeat>();
+		if (!_gpuHeat->isReady())
+			_notes.push(Notifications::Level::Warning,
+						"GPU heat unavailable: " + _gpuHeat->getError());
 	}
 	buildWorldMenu();
 	loadMaterials();
@@ -216,6 +220,8 @@ App &App::startWorld() {
 	_world = std::make_unique<World>(_settings.world, _materials,
 									 _reactions.get());
 	if (_gpu && _gpu->isReady()) _world->setFieldEvaluator(_gpu.get());
+	if (_gpuHeat && _gpuHeat->isReady())
+		_world->setHeatEvaluator(_gpuHeat.get());
 	_clock.reset();
 	_clock.setPaused(false);
 	_camera.fitTo(_world->getStartArea());
@@ -346,6 +352,8 @@ App &App::loadWorld(const std::string &path) {
 		config.maxParticles, static_cast<float>(saved.particles.size()));
 	_world = std::make_unique<World>(config, _materials, _reactions.get());
 	if (_gpu && _gpu->isReady()) _world->setFieldEvaluator(_gpu.get());
+	if (_gpuHeat && _gpuHeat->isReady())
+		_world->setHeatEvaluator(_gpuHeat.get());
 	const World::RestoreResult result = _world->restore(saved);
 	for (const std::string &name : result.missingMaterials)
 		_notes.push(Notifications::Level::Warning,

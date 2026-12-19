@@ -1,148 +1,149 @@
-# Handoff: where the falling-sand engine stands
+# Handoff: where GravitySand stands
 
-Branch `feat/falling-sand-engine`. M0 to M6 from `docs/ROADMAP.md` are done
-(M5 without its "later" items); the roadmap has the full decisions and edge
-cases per milestone. What's left is the M5 "later" list: a multithreaded
-scan (the biggest cost at 1M particles), the GPU tree build and the GPU CA.
+Branch `feat/falling-sand-engine`. Milestones M0–M6 in `docs/ROADMAP.md` are
+done, and so is the M5 "later" list except the GPU falling-sand step (the
+roadmap says why it was left). After M6 came the multithreaded scan and heat
+pass, the GPU tree build (LBVH), GPU heat and air resistance. The roadmap
+holds the decisions and edge cases per milestone; `README.md` has the build,
+controls, tests and the benchmark tables.
 
 ## Run and test
 
-- `make run`: build and start. `make test`: headless simulation tests
-  (`tests/sim_test.cpp`), `make test SAN=1` with ASan/UBSan (slow, ~5 min);
-  `make gputest` and `make bench` use a headless EGL context
-  (`tests/HeadlessGL.hpp`), no window. `make PROFILE=1` for Tracy (do a
-  `make fclean` when switching, make doesn't track flags).
-- Config lives in `config/` (git-ignored): `settings.json` (autosaved on quit
-  unless it was broken at load) and `materials.json` (written from the
-  built-in defaults in `MaterialRegistry.cpp` when missing) and
-  `reactions.json` (same, from `ReactionTable.cpp`). Delete any of them to
-  get the defaults back. An old `materials.json` from before M3 has no
-  `conductivity` / `heatCapacity` / `heatSource`, so Fire won't be a heat
-  source: delete it.
+- `make run`: build and start. `make PROFILE=1` builds with Tracy (pinned
+  `TRACY_TAG`, fetched into `lib/tracy`); run `make fclean` when switching,
+  because make doesn't track flags.
+- `make test`: headless simulation tests (`tests/sim_test.cpp`).
+  `make test SAN=1`: the same under ASan/UBSan (~8 min).
+- `make gputest`: GPU checks (field, tree, heat, fallbacks) through a
+  surfaceless EGL context (`tests/HeadlessGL.hpp`), no window. It exits 0
+  with a note on a machine without compute.
+- `make bench`: CPU vs GPU and 1 vs N threads at 10k / 100k / 1M particles.
+  GPU timings move a lot with the GPU's clock: run it twice, and not while
+  something else loads the machine.
+- Config in `config/` (git-ignored): `settings.json` (autosaved on quit
+  unless it was broken at load), `materials.json` and `reactions.json`
+  (written from the built-in defaults when missing). Delete a file to get
+  the defaults back. Saved worlds go to `saves/*.gsnd` (git-ignored).
+
+## A tick
+
+`World::step`: `contextFor` (settings, uniform gravity, and with n-body or
+attractors `prepareGravity`: block masses, tree, field per block) →
+`scanAll` (falling-sand rules, 4 checkerboard passes, multithreaded) →
+`diffuseHeat` (multithreaded, or GPU when chosen) → `react` (sequential) →
+`despawnFar` / `settleChunks` → `recordTracked`. `getTimings()` has the
+milliseconds of each phase; the overlay (F3) shows them.
 
 ## Code map (`classes/game/`)
 
-- `App`: scenes (main menu / simulation), pause menu, shortcuts, wiring.
-- `Settings`: registry of every setting (field + range + label). The settings
-  panel, JSON and resets are generated from it; listeners get the changed
-  `Entry` (its `section` decides whether to wake the world).
-- `SettingsPanel`: tabs per settings section + the Materials editor tab.
-- `World`: chunked grid (Fixed = pre-created chunks + edge rules, Infinite =
-  chunks on demand, freed after 600 empty ticks). Owns the particle pool
-  (swap-remove), movement (`travel`, `tryMove`, `displace` for density
-  swaps), particle and chunk sleep, gas ground height, chunk textures and
-  render modes.
-- `Particle` (40-byte POD): int32 cell, sub-cell offset, velocity,
-  temperature, life, material, state (parity bit + liquid flow bit), shade,
-  still (sleep counter).
-- `Substance` → `Solid` / `Liquid` / `Gas`: per-material rules. Named
-  `Substance` because raylib already has a global `struct Material`.
-- `MaterialRegistry`: load / save / revert-by-name of `materials.json`.
-- `ReactionTable`: `reactions.json` rules resolved to material indices, with
-  a per-material rule list. The world holds a pointer (nullptr = no
-  reactions, which the older tests use).
-- `WorldThermal.cpp`: the `World` methods for heat diffusion (`diffuseHeat`,
-  `heatChunks`), reactions (`react`, `tryReaction`, `convert`), `addHeat`
-  (heat brush) and `countWater`. A tick is gravity → scan → heat →
-  reactions → despawn → settle.
-- `WorldIO.cpp`: world files (`save`, `readFile`, `restore`), stroke undo
-  (`beginStroke` / `endStroke` / `undo`, snapshots per chunk) and particle
-  tracking for the inspector.
-- `Keymap`: action → key binding, stored in `settings.json` under `"keys"`.
-- `GravityField`: flat Barnes–Hut quadtree over point masses (`build`, `at`,
-  `direct` for tests).
-- `WorldGravity.cpp`: the `World` side of gravity. Block masses and fields
-  live in `Chunk` (`blockMass`, `fieldX/Y/Phi`); `localGravity()` /
-  `gravityAtPoint()` give what a particle feels (pull, up, 8-direction
-  down, height); `applyGravity()` fills the per-particle `StepContext`
-  during the scan. Attractors and the gravity overlays are here too.
-- `Brush`, `MaterialPalette`, `Hud` (overlay + status bar + legend),
-  `CameraController`, `SimClock` (fixed timestep), `Random` (xoshiro256**),
-  `Notifications`, `Heatmap`, `GLFunctions` (compute loader from
-  ParticleLifeCpp, only used for detection so far).
+- `App`: scenes, menus, shortcuts (through `Keymap`), save/load, drag and
+  drop, scenario gravity, inspector follow, wiring of the GPU evaluators.
+- `Settings`: registry of every setting; the panel, JSON and resets are
+  generated from it. `loadText` / `dumpText` take a section filter (world
+  files carry only time, world, gravity, atmosphere, thermal). `Keymap`
+  lives in it and is saved under `"keys"`.
+- `World` (`World.cpp`): chunked grid, particle pool (swap-remove), movement
+  (`travel`, `tryMove`, `displace`), sleep, the 4-pass scan (`scanAll`,
+  `createScanRing`, `takeSnapshots`, `eraseDead`), presets, drawing.
+- `WorldThermal.cpp`: heat (`diffuseHeat` in gather form, GPU job packing,
+  `heatCode`), reactions (`react`, `tryReaction`, `convert`), heat brush.
+- `WorldGravity.cpp`: block masses, tree build (CPU, or on the GPU via
+  `FieldEvaluator::evaluateMasses`), field evaluation per block with the
+  Auto / CPU / GPU choice and compare mode, `localGravity`, attractors,
+  gravity overlays.
+- `WorldIO.cpp`: `.gsnd` files (`save`, `readFile`, `restore`), stroke undo,
+  particle tracking for the inspector.
+- `Substance` → `Solid` / `Liquid` / `Gas`: per-material rules (named so
+  because raylib has a global `struct Material`). `Particle`: 40-byte POD.
+- `MaterialRegistry`, `ReactionTable`: the JSON-driven materials and rules.
+- `GravityField`: flat CPU quadtree (`build`, `at`, `direct`).
+  `FieldEvaluator` / `HeatEvaluator`: the interfaces `World` uses for the
+  GPU, so the simulation never includes GL.
+- `GpuGravity` (field walk on the CPU's tree), `GpuTree` (LBVH: Morton,
+  radix sort, Karras, bottom-up, walk), `GpuHeat` (heat substeps).
+  `GLFunctions`: the compute function loader.
+- `Brush` (paint / heat / cool / inspect, strokes for undo), `Hud` (overlay,
+  status bar, legend, help, inspector), `SettingsPanel` (tabs, Materials,
+  Reactions), `CameraController`, `Keymap`, `SimClock`, `Random`,
+  `Notifications`, `Heatmap`, `MaterialPalette`, `Menus`.
+- `classes/core/Profiler.hpp`: Tracy macros, empty without `PROFILE=1`.
 
 ## Things that bit us (don't undo them)
 
-- Liquid levelling: surface particles move only toward a drop they can see up
-  to `fluidity × 64` cells along their row, and surface particles with an
-  open side are kept awake (`World::keepAwake`). Without that, pools froze on
-  terraces because a far-away drop doesn't wake anyone.
-- A failed density swap resets `still`, or sand falls asleep on a water
-  surface before it sinks.
-- Gas band target uses the particle's `shade` as a fixed offset inside the
-  band, so clouds form a layer instead of a one-cell sheet. Fire flickers by
-  rewriting its shade every tick, which is fine only because Fire has
-  `"band": false`.
-- Settings changes in `time` / `gravity` / `atmosphere` call
-  `World::wakeAll()`; render changes must not (they would wake every sleeping
-  particle and break the "Sleeping" view).
-- `Settings` is non-copyable (entries point into its fields); tests copy the
-  sub-structs (`t.world = s.world`).
+Simulation
+- Liquids move toward a drop they can see up to `fluidity × 64` cells along
+  their row, and surface particles with an open side stay awake; without it
+  pools freeze on terraces. A failed density swap resets `still`.
+- Gas band offsets come from `shade`; Fire may rewrite its shade only
+  because it has `"band": false`.
+- Physics settings call `wakeAll()`; render settings must not.
+- Substances read `context.height`; never recompute height from position
+  (only right under uniform gravity). Height is Δφ / √(g · g_surface).
+- Uniform-only gravity keeps its global fast path (`_fieldMode` false).
 
-## Not done / known gaps
+Determinism and threads
+- The thread count must never change a result (`make test` checks 1 vs 4
+  threads in Fixed, Infinite and n-body worlds). In anything the scan
+  touches use `world.random()` (a per-chunk stream during the scan),
+  `remove()` (deferred during the scan) and `probeFar()` for reads past
+  `_farLimit`. Never `_random` directly on the scan path.
+- Iterate chunks with `sortedChunks()` wherever order changes a result;
+  hash-map order made loaded worlds drift from the saved ones.
+- `findChunk()`'s cache is thread-local and keyed by `_generation` (changes
+  when chunks are freed). `Chunk::count`, `changed`, `active`, `pixelsDirty`
+  are atomics. The chunk map must not grow during the scan.
+- Every OpenMP loop on the simulation uses `num_threads(_scanThreads)`.
+- Displacement in the scan reads the gravity of the particle being stepped
+  from `ScanState` (set by `applyGravity`), not from `_downX/_downY`.
 
-- Single-threaded update; the checkerboard multithreading is parked for M5.
-- Load world is a placeholder (M6).
-- Nothing was tested with a real mouse in the last sessions: the brush,
-  palette, Materials tab, render modes and middle-click pick were checked
-  through code review and rendered screenshots only. Worth a manual pass.
+Heat and reactions
+- The reaction pass walks the pool from the end; `removeDuringReactions`
+  carries the "reacted" mark across swap-removes.
+- Heat only exchanges with particles whose chunk is processed (`heatMark`),
+  or energy leaks; wrap edges make every chunk count.
+- A NaN temperature is reset before the exchange, or it spreads.
 
-- M3 UI (heat / cool brush, Heat and Reactions tabs, reaction flashes,
-  overlay lines) builds but was never run in a window either.
+Files, undo, tracking
+- `restore()` puts the `still` counters back after placing everything
+  (`place()` wakes neighbours). `remove()` / `eraseDead()` keep `_tracked`
+  valid; any new way of moving particles between pool slots must too.
 
-## M3 things that bit us (don't undo them)
+GPU
+- GLSL reserves `half` and `common`. GPU buffers only grow: pass counts as
+  uniforms, never use `.length()` of an SSBO array.
+- `GravityField::Node` (44 bytes) is uploaded as is; keep the
+  `static_assert` and the GLSL struct in step.
+- The compute mode is read in `contextFor()` every tick.
+- The GPU tree (LBVH) differs from the CPU quadtree by the Barnes–Hut error
+  (~1–5%), not by rounding; compare-mode thresholds must allow that.
 
-- The reaction pass walks the pool from the end: an emit removes the cloud,
-  and `remove()` swap-moves the last particle into the hole, which was then
-  already visited. `removeDuringReactions` carries its "reacted" mark along.
-- A contact partner in a chunk that the heat pass skips must not get a
-  delta (it would never be applied, and energy would leak), hence the
-  `heatMark` check. Wrap edges make every chunk count, because wrapped
-  neighbours aren't adjacent chunks.
-- A NaN temperature is reset before the exchange, or it spreads to its
-  neighbours within the same substep.
-- The ground height is computed whenever heat with a lapse rate or reactions
-  are on, not only for gas bands (`minHeight` and the ambient need it).
+Build
+- `-Werror=reorder`: a constructor's initialiser list must follow the
+  member order in the header (`World`, `Chunk`); add new members where the
+  initialiser list expects them.
+- `Settings` is non-copyable; tests copy the sub-structs.
 
-- M4 UI (right-click attractor menu, gravity overlays, Gravity tab
-  sliders) builds but was never run in a window.
+## Known gaps
 
-## M4 things that bit us (don't undo them)
+- Nothing added since M3 has run in a real window: the heat / cool /
+  inspect tools, Heat, Reactions and Gravity tabs, attractor menu, gravity
+  overlays, Compute setting, F1 help, inspector panel and follow, save /
+  load menus, drag and drop, and the GPU path on raylib's GL 3.3 context
+  (only the headless 4.3 context ran the shaders). A manual pass with
+  `make run` is the most useful next step.
+- GPU heat works but is slower than the multithreaded CPU pass at every
+  size; Auto keeps heat on the CPU.
+- N-body worlds match the saved run closely after loading, not bit for bit
+  (cached block fields are re-evaluated). Uniform worlds replay exactly.
+- A world file with another format version is refused, but no test covers
+  it.
 
-- Uniform-only gravity keeps the old global path (`_fieldMode` false); the
-  M1–M3 tests depend on its exact behaviour and it is the cheapest.
-- `displace()` reads `_downX/_downY/_hasDown`; in field mode
-  `applyGravity()` sets them for the particle being stepped.
-- Height above the surface divides Δφ by √(g · g_surface), not by g: by g
-  alone an atmosphere around a planet comes out squeezed by r/R.
-- Substances must read `context.height`, never recompute it from position
-  and `ground` (that is only right under uniform gravity).
-- The Barnes–Hut accuracy test puts one mass per block, as the world does;
-  random points closer than a block get merged by design.
+## Next steps (pick one)
 
-- M5 in the game window (Compute dropdown, GPU on raylib's GL 3.3 context
-  through the ARB extensions) is untested: only the headless 4.3 context
-  ran the shader.
-
-## M6 things that bit us (don't undo them)
-
-- Never iterate `_chunks` directly where the order changes a result; use
-  `sortedChunks()`. The hash map's order depends on insertion history, and
-  a loaded world (chunks created in another order) drifted from the saved
-  one until this was fixed.
-- `restore()` must put back the `still` counters after placing everything:
-  `place()` wakes the neighbours of each particle it puts down.
-- `remove()` keeps `_tracked` valid (it's swap-remove); any new way of
-  moving particles between pool slots must do the same.
-- New members of `World` go after `_compareCompute` in the header or
-  `-Werror=reorder` trips on the constructor's initialiser list.
-
-## M5 things that bit us (don't undo them)
-
-- `half` is a reserved word in GLSL; the node field is `halfSize` there.
-- GPU buffers only grow: never use `.length()` of an SSBO array for a
-  count, pass it as a uniform.
-- `GravityField::Node` is uploaded as is (44 bytes, all 4-byte members);
-  keep the `static_assert` and the GLSL struct in step.
-- `World` talks to the GPU only through `FieldEvaluator`; the simulation
-  tests build without GL.
+- The manual pass above, fixing what it finds.
+- The GPU falling-sand step (roadmap M5 "later"): only worth it if the whole
+  simulation state moves to the GPU; the heat experiment shows per-tick
+  copies eat the gain.
+- Cheaper CPU candidates (not profiled yet; Tracy would tell): block-mass
+  aggregation and the surface percentile at 1M particles, the O(N)
+  reaction and ground-height passes every tick.

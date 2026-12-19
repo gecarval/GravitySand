@@ -2,6 +2,8 @@
 // walk, the SSBO limit fallback, and a world stepped with the GPU field.
 // `make gputest`. Exits 0 with a note when there is no GPU compute.
 #include "GpuGravity.hpp"
+#include "GpuHeat.hpp"
+#include "GpuTree.hpp"
 #include "HeadlessGL.hpp"
 #include "World.hpp"
 
@@ -101,7 +103,9 @@ int main() {
 			outer = std::max(outer, std::hypot(w.particle(i).x + .5 - 128, w.particle(i).y + .5 - 128));
 		std::printf("world on gpu: %d of 900 ticks on the GPU, worst compare diff %.5f%%, outer radius %.1f, status \"%s\"\n",
 					gpuTicks, worstCompare * 100, outer, w.getComputeStatus().reason.c_str());
-		CHECK(gpuTicks > 0 && worstCompare < 1e-3 && outer < 56, "GPU world wrong");
+		// The GPU builds its own tree (LBVH), so it differs from the CPU
+		// quadtree by the Barnes-Hut error, not by rounding.
+		CHECK(gpuTicks > 0 && worstCompare < 0.1 && outer < 56, "GPU world wrong");
 	}
 	{ // buffers above the SSBO limit: the world falls back to the CPU and says why
 		GpuGravity small;
@@ -122,6 +126,95 @@ int main() {
 		s.debug.compute = 1;
 		w.step(1.f / 60, s);
 		CHECK(!w.getComputeStatus().usedGpu && w.getComputeStatus().reason == "CPU (chosen)", "CPU choice ignored");
+	}
+	{ // heat on the GPU matches the CPU pass (compare mode keeps the CPU result)
+		GpuHeat heat;
+		CHECK(heat.isReady(), "heat shader: %s", heat.getError().c_str());
+		MaterialRegistry m;
+		const std::size_t stone = m.find("Stone"), water = m.find("Water"), sand = m.find("Sand");
+		for (int variant = 0; variant < 3; ++variant) {
+			Settings s;
+			s.world.preset = 0;
+			s.world.width = variant == 1 ? 200 : 256; s.world.height = 192;
+			if (variant >= 1) { s.world.edgeLeft = 2; s.world.edgeRight = 2; s.world.edgeTop = 1; }
+			s.thermal.reactions = false; s.thermal.lapseRate = variant == 2 ? 0.25f : 0.0f;
+			s.debug.compute = 2; s.debug.compareCompute = true;
+			s.gravity.uniform = false; // nothing moves: only heat changes
+			World w(s.world, m);
+			w.setHeatEvaluator(&heat);
+			for (int y = 40; y < 192; ++y)
+				for (int x = 0; x < (int)s.world.width; ++x) {
+					if ((x / 7 + y / 5) % 4 == 0) continue; // air pockets
+					w.spawn(y < 100 ? stone : (x % 3 ? water : sand), x, y, false);
+					if ((x * 13 + y * 7) % 29 == 0) w.addHeat(x, y, 900);
+				}
+			float worst = 0;
+			bool  onGpu = false;
+			for (int t = 0; t < 120; ++t) {
+				w.step(1.f / 60, s);
+				worst = std::max(worst, w.getComputeStatus().heatCompare);
+				onGpu = onGpu || w.getComputeStatus().heatGpu;
+			}
+			const char *name[] = {"walls", "wrap, partial chunks", "lapse rate"};
+			std::printf("heat gpu vs cpu (%s): %zu particles, worst per-tick diff %.5f C, %.2f ms\n",
+						name[variant], w.getComputeStatus().heatParticles, worst, heat.getLastMs());
+			CHECK(onGpu && worst < (variant == 2 ? 1.0f : 0.01f), "GPU heat disagrees (%s)", name[variant]);
+		}
+	}
+	{ // the tree built on the GPU (LBVH) against the direct sum
+		GpuTree tree;
+		CHECK(tree.isReady(), "tree shaders: %s", tree.getError().c_str());
+		Random r(11);
+		for (int size : {1, 2, 3, 1000, 70000}) {
+			std::vector<GravityField::Mass> masses;
+			double total = 0;
+			const int side = static_cast<int>(std::sqrt(size * 1.3)) + 1;
+			for (int by = 0; by < side && (int)masses.size() < size; ++by)
+				for (int bx = 0; bx < side && (int)masses.size() < size; ++bx) {
+					masses.push_back({2000.0 + bx * 4 + r.range(0, 4), -900.0 + by * 4 + r.range(0, 4), r.range(0.5f, 3)});
+					total += masses.back().mass;
+				}
+			if (size == 3) masses[2] = masses[1]; // two masses at the same spot
+			if (size == 3) total = masses[0].mass + 2.0 * masses[1].mass;
+			for (float theta : {0.1f, 0.6f}) {
+				const GravityField::Params params{8, theta, 3};
+				GravityField exact(4);
+				exact.build(masses, {}, params);
+				std::vector<FieldEvaluator::Point> points;
+				std::vector<std::pair<double, double>> where;
+				for (int i = 0; i < 400; ++i) {
+					const double x = 2000 + r.range(-300, side * 4 + 300), y = -900 + r.range(-300, side * 4 + 300);
+					where.emplace_back(x, y);
+					points.push_back({static_cast<float>(x - 2000), static_cast<float>(y + 900)});
+				}
+				std::vector<GravityField::Sample> samples;
+				std::string reason;
+				const bool ok = tree.evaluate(masses, {}, params, 2000, -900, points, samples, reason);
+				CHECK(ok, "gpu tree: %s", reason.c_str());
+				if (!ok) continue;
+				const GpuTree::Root root = tree.readRoot();
+				double rms = 0, worst = 0, mean = 0, cpuWorst = 0, cpuMean = 0;
+				std::vector<GravityField::Sample> direct;
+				for (auto [x, y] : where) direct.push_back(exact.direct(x, y, masses));
+				for (auto &d : direct) rms += d.x * d.x + d.y * d.y;
+				rms = std::sqrt(rms / direct.size());
+				for (std::size_t i = 0; i < direct.size(); ++i) {
+					const double e = std::hypot(samples[i].x - direct[i].x, samples[i].y - direct[i].y) / rms;
+					worst = std::max(worst, e); mean += e / direct.size();
+					const GravityField::Sample quad = exact.at(where[i].first, where[i].second);
+					const double q = std::hypot(quad.x - direct[i].x, quad.y - direct[i].y) / rms;
+					cpuWorst = std::max(cpuWorst, q); cpuMean += q / direct.size();
+				}
+				if (theta > 0.5f || size > 1000)
+					std::printf("gpu tree: %zu masses theta %.1f: root mass %.1f (sum %.1f), force error mean %.3f%% worst %.3f%% of rms (cpu quadtree %.3f%% / %.3f%%), %.2f ms\n",
+								masses.size(), theta, root.mass, total, mean * 100, worst * 100, cpuMean * 100, cpuWorst * 100, tree.getLastMs());
+				CHECK(masses.size() < 2 || std::abs(root.mass - total) < 1e-3 * total, "root mass %.3f != %.3f", root.mass, total);
+				// As accurate as the CPU quadtree's own approximation.
+				CHECK(theta < 0.2f ? worst < 0.003
+								   : (mean <= std::max(1.5 * cpuMean, 0.005) && worst <= std::max(2.0 * cpuWorst, 0.01)),
+					  "gpu tree field off (%zu masses, theta %.1f)", masses.size(), theta);
+			}
+		}
 	}
 	std::printf(fails ? "%d FAILURES\n" : "all ok\n", fails);
 	return fails != 0;

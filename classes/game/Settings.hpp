@@ -32,6 +32,7 @@ class Settings : public Object {
 		float maxStepsPerFrame = 8.0f;
 		bool  particleSleep = true;
 		float sleepTicks = 10.0f;
+		float threads = 0.0f;
 	};
 
 	struct World {
@@ -60,6 +61,7 @@ class Settings : public Object {
 		float uniformStrength = 50.0f;
 		float uniformAngle = 90.0f;
 		float maxSpeed = 8.0f;
+		float airResistance = 0.05f;
 		bool  nbody = false;
 		float strength = 8.0f;
 		float theta = 0.6f;

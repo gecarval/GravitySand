@@ -3,6 +3,7 @@
 
 #include "Chunk.hpp"
 #include "GravityField.hpp"
+#include "HeatEvaluator.hpp"
 #include "Substance.hpp"
 #include "MaterialRegistry.hpp"
 #include "Object.hpp"
@@ -66,6 +67,12 @@ class World : public Object {
 		std::size_t samples = 0;
 		float		ms = 0.0f;
 		float		compareError = 0.0f;
+		bool		gpuTree = false;
+		bool		heatGpu = false;
+		std::string heatReason = "CPU";
+		std::size_t heatParticles = 0;
+		float		heatMs = 0.0f;
+		float		heatCompare = 0.0f;
 	};
 
 	// Everything a world file holds. Particles refer to materials by index
@@ -113,7 +120,9 @@ class World : public Object {
 	std::vector<Particle>								_particles;
 	std::size_t											_capacity;
 	std::unordered_map<std::uint64_t, std::unique_ptr<Chunk>> _chunks;
-	mutable Chunk									   *_cache;
+	// Changes whenever chunks are freed; unique across worlds. Keys the
+	// thread-local one-chunk cache in findChunk().
+	std::uint64_t										_generation;
 	int													_shift;
 	int													_size;
 	std::int32_t										_mask;
@@ -154,9 +163,15 @@ class World : public Object {
 	int													_blocks;
 	Timings												_timings;
 	FieldEvaluator									   *_evaluator;
+	HeatEvaluator									   *_heatEvaluator;
 	ComputeStatus										_compute;
 	Settings::Compute									_computeMode;
 	bool												_compareCompute;
+	bool												_gpuTree;
+	bool												_cpuTreeBuilt;
+	double												_treeOriginX;
+	double												_treeOriginY;
+	GravityField::Params								_params;
 	struct ChunkSnapshot {
 		std::int32_t		  x;
 		std::int32_t		  y;
@@ -168,6 +183,9 @@ class World : public Object {
 	std::size_t											_tracked;
 	std::vector<float>									_trackTemperature;
 	std::vector<float>									_trackSpeed;
+	int													_farLimit;
+	int													_scanThreads;
+	bool												_scanParallel;
 
 	static constexpr int   _wakeTicks = 3;
 	static constexpr int   _freeAfterTicks = 600;
@@ -187,9 +205,23 @@ class World : public Object {
 	static constexpr std::uint64_t _fieldRefreshTicks = 30;
 	static constexpr float		 _directionSlack = 7.5f;
 	static constexpr std::size_t _gpuMinSamples = 2048;
+	static constexpr std::size_t _gpuMinMasses = 16384;
 	static constexpr std::size_t _maxUndo = 32;
 	static constexpr std::size_t _maxUndoParticles = 4000000;
 	static constexpr std::size_t _historyLength = 600;
+
+	// What one chunk's scan writes that isn't in the grid: its own random
+	// stream, counters, the gravity of the particle being stepped, its chunk
+	// cache, and removals that wait until the pass is over.
+	struct ScanState {
+		Random					 random;
+		std::size_t				 stepped = 0;
+		bool					 hasDown = false;
+		float					 downX = 0.0f;
+		float					 downY = 0.0f;
+		std::vector<std::size_t> dead;
+	};
+	static ScanState *&scanState() noexcept;
 
 	static std::uint64_t key(std::int32_t chunkX, std::int32_t chunkY) noexcept;
 	Chunk			   *findChunk(std::int32_t chunkX, std::int32_t chunkY) const;
@@ -217,12 +249,21 @@ class World : public Object {
 	std::vector<Chunk *> awakeChunksInOrder(const StepContext &context) const;
 	std::vector<Chunk *> sortedChunks() const;
 	World			  &scan(Chunk &chunk, const StepContext &context);
+	World			  &scanAll(const StepContext &context, const Settings &settings);
+	World			  &createScanRing();
+	World			  &takeSnapshots();
+	World			  &eraseDead(std::vector<std::size_t> &dead);
+	Target			   edges(std::int32_t x, std::int32_t y) const;
 	World			  &despawnFar();
 	World			  &settleChunks();
 	float			   ambientAt(Particle &particle,
 								 const Settings::Thermal &thermal);
 	std::int32_t	   indexAt(const Target &target) const;
 	std::vector<Chunk *> heatChunks();
+	World			  &finishHeat(const std::vector<Chunk *> &chunks,
+								  const std::vector<float> &change, bool showHeat);
+	std::int32_t		 heatCode(std::int32_t x, std::int32_t y,
+								  const std::vector<std::int32_t> &compact) const;
 	World			  &diffuseHeat(const StepContext &context,
 								   const Settings::Thermal &thermal);
 	World			  &react(const StepContext &context,
@@ -302,6 +343,8 @@ class World : public Object {
 
 	Particle &particle(std::size_t index) noexcept;
 	Cell	  probe(std::int32_t x, std::int32_t y) const;
+	Cell	  probeFar(std::int32_t x, std::int32_t y, std::int32_t fromX,
+					   std::int32_t fromY) const;
 	bool	  isBlocked(const Particle &particle, int direction) const;
 	Move	  tryMove(std::size_t index, int dx, int dy);
 	bool	  travel(std::size_t index, const StepContext &context,
@@ -325,6 +368,8 @@ class World : public Object {
 	std::size_t				getAwakeChunkCount() const noexcept;
 	bool					isChunkLimitHit() const noexcept;
 	std::size_t				getSteppedCount() const noexcept;
+	int						getScanThreads() const noexcept;
+	bool					wasScanParallel() const noexcept;
 	bool					isAsleep(const Particle &particle) const noexcept;
 	float					getGround() const noexcept;
 	const ReactionTable	   *getReactions() const noexcept;
@@ -339,6 +384,7 @@ class World : public Object {
 	float					getSurfacePotential() const noexcept;
 	const Timings		   &getTimings() const noexcept;
 	World				   &setFieldEvaluator(FieldEvaluator *evaluator) noexcept;
+	World				   &setHeatEvaluator(HeatEvaluator *evaluator) noexcept;
 	const ComputeStatus	   &getComputeStatus() const noexcept;
 
 	std::string_view className() const noexcept override;

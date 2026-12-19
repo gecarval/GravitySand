@@ -283,7 +283,6 @@ World::RestoreResult World::restore(const SavedWorld &saved) {
 	_parity = saved.parity;
 	_random.setState(saved.random);
 	_attractors = saved.attractors;
-	_cache = nullptr;
 	redrawAll();
 	return result;
 }

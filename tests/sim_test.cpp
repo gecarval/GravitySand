@@ -443,6 +443,40 @@ int main() {
 		CHECK(w.spawn(water, 5, 5, true) == World::Spawn::Spawned && w.particleAt(5,5)->material == water, "replace failed");
 		CHECK(consistent(w, "pool"), "pool inconsistent");
 	}
+	{ // air resistance: a heavier material falls faster through air; none in a vacuum
+	  size_t lava = m.find("Lava"), snow = m.find("Snow");
+	  for (float air : {0.05f, 0.0f}) {
+		  Settings t; t.world.width = 64; t.world.height = 400; t.world.preset = 0; t.gravity.airResistance = air; t.thermal.enabled = false; t.thermal.reactions = false;
+		  World w(t.world, m);
+		  w.spawn(sand, 10, 0, false); w.spawn(lava, 30, 0, false); w.spawn(snow, 50, 0, false);
+		  int landed[3] = {-1, -1, -1};
+		  for (int tick = 0; tick < 3600 && (landed[0] < 0 || landed[1] < 0 || landed[2] < 0); ++tick) { w.step(1.f / 60, t); const size_t which[3] = {sand, lava, snow}; for (int k = 0; k < 3; ++k) if (landed[k] < 0 && lowest(w, which[k]) == 399) landed[k] = tick; }
+		  printf("air %.2f: ticks to fall 400 cells: sand %d, lava %d, snow %d\n", air, landed[0], landed[1], landed[2]);
+		  if (air > 0) CHECK(landed[1] < landed[0] && landed[0] < landed[2] && landed[1] > 0, "heavier didn't fall faster");
+		  else CHECK(std::abs(landed[0] - landed[1]) <= 2, "materials fell differently in a vacuum"); } }
+	{ // the scan runs in parallel and the thread count never changes the result
+	  ReactionTable table(m);
+	  size_t lava = m.find("Lava"), vapour = m.find("Water vapour");
+	  for (int variant = 0; variant < 3; ++variant) {
+		  unsigned long long hashes[2]; size_t counts[2]; bool parallel = false;
+		  for (int k = 0; k < 2; ++k) {
+			  Settings t; t.world.width = 512; t.world.height = 256; t.world.preset = 0;
+			  if (variant == 1) t.world.mode = 1;
+			  if (variant == 2) { t.gravity.nbody = true; t.gravity.uniform = false; }
+			  t.time.threads = k == 0 ? 1 : 4;
+			  World w(t.world, m, &table);
+			  for (int y = 200; y < 256; ++y) for (int x = 0; x < 512; ++x) w.spawn(x < 256 ? water : sand, x, y, false);
+			  for (int y = 20; y < 80; ++y) for (int x = 40; x < 470; x += 3) w.spawn(sand, x, y, false);
+			  for (int y = 120; y < 140; ++y) for (int x = 300; x < 340; ++x) w.spawn(lava, x, y, false);
+			  for (int x = 100; x < 200; ++x) { w.spawn(fire, x, 190, false); w.spawn(vapour, x, 150, false); }
+			  for (int tick = 0; tick < 400; ++tick) { w.step(1.f / 60, t); parallel = parallel || (k == 1 && w.wasScanParallel()); }
+			  CHECK(consistent(w, "threads"), "inconsistent with %d threads", k == 0 ? 1 : 4);
+			  hashes[k] = hash(w); counts[k] = w.getParticleCount();
+		  }
+		  const char *name[] = {"fixed", "infinite", "n-body"};
+		  printf("threads (%s): 1 thread %zu particles, 4 threads %zu, equal=%d, ran in parallel=%d\n", name[variant], counts[0], counts[1], hashes[0] == hashes[1], parallel);
+		  CHECK(hashes[0] == hashes[1] && parallel, "thread count changed the result (%s)", name[variant]);
+	  } }
 	m2(m);
 	m3(m);
 	m4(m);

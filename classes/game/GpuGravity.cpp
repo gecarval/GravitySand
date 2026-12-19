@@ -129,6 +129,7 @@ GpuGravity::GpuGravity()
 	gl::GetIntegerv(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &_maxBlockBytes);
 	if (_maxBlockBytes <= 0) _maxBlockBytes = std::numeric_limits<GLint>::max();
 	gl::GenBuffers(4, _buffers);
+	_tree = std::make_unique<GpuTree>();
 }
 
 GpuGravity::~GpuGravity() noexcept {
@@ -217,6 +218,21 @@ bool GpuGravity::evaluate(const GravityField &field,
 	return true;
 }
 
+bool GpuGravity::evaluateMasses(const std::vector<GravityField::Mass> &masses,
+								const std::vector<GravityField::Mass> &attractors,
+								const GravityField::Params &params,
+								double originX, double originY,
+								const std::vector<Point> &points,
+								std::vector<GravityField::Sample> &samples,
+								std::string &reason) {
+	if (!_tree || !_tree->isReady()) {
+		reason = _tree ? _tree->getError() : "GPU tree not ready";
+		return false;
+	}
+	return _tree->evaluate(masses, attractors, params, originX, originY, points,
+						   samples, reason);
+}
+
 bool GpuGravity::isReady() const noexcept {
 	return _program != 0;
 }
@@ -237,6 +253,7 @@ std::size_t GpuGravity::getMaxBlockBytes() const noexcept {
 GpuGravity &GpuGravity::limitBlockBytes(std::size_t bytes) noexcept {
 	_maxBlockBytes = static_cast<GLint>(
 		std::min<std::size_t>(bytes, static_cast<std::size_t>(_maxBlockBytes)));
+	if (_tree) _tree->limitBlockBytes(bytes);
 	return *this;
 }
 

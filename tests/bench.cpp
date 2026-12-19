@@ -2,6 +2,7 @@
 // gravity, stepped with the field on the CPU (OpenMP) and on the GPU
 // (headless EGL, no window). `make bench`. Prints a Markdown table.
 #include "GpuGravity.hpp"
+#include "GpuHeat.hpp"
 #include "HeadlessGL.hpp"
 #include "World.hpp"
 
@@ -16,7 +17,7 @@ struct Result {
 	bool gpu = false;
 };
 
-static Result measure(std::size_t target, Settings::Compute mode, GpuGravity *gpu) {
+static Result measure(std::size_t target, Settings::Compute mode, GpuGravity *gpu, int threads = 0) {
 	MaterialRegistry m;
 	Settings		 s;
 	const double	 radius = std::sqrt(static_cast<double>(target) / 3.14159265);
@@ -30,6 +31,7 @@ static Result measure(std::size_t target, Settings::Compute mode, GpuGravity *gp
 	s.thermal.enabled = false;
 	s.thermal.reactions = false;
 	s.debug.compute = static_cast<std::size_t>(mode);
+	s.time.threads = static_cast<float>(threads);
 	World w(s.world, m);
 	if (gpu) w.setFieldEvaluator(gpu);
 	const std::size_t sand = m.find("Sand"), stone = m.find("Stone");
@@ -60,6 +62,38 @@ static Result measure(std::size_t target, Settings::Compute mode, GpuGravity *gp
 	return r;
 }
 
+// Heat only: a packed square of stone and water with hot spots, every
+// chunk kept warm, nothing moving (no gravity), reactions off.
+static double heatOnly(std::size_t target, Settings::Compute mode, GpuHeat *gpu, int threads) {
+	MaterialRegistry m;
+	Settings		 s;
+	const int		 side = static_cast<int>(std::sqrt(static_cast<double>(target)));
+	s.world.width = static_cast<float>((side + 63) / 64 * 64);
+	s.world.height = s.world.width;
+	s.world.preset = 0;
+	s.world.maxParticles = 4000000;
+	s.gravity.uniform = false;
+	s.thermal.reactions = false;
+	s.debug.compute = static_cast<std::size_t>(mode);
+	s.time.threads = static_cast<float>(threads);
+	World w(s.world, m);
+	if (gpu) w.setHeatEvaluator(gpu);
+	const std::size_t stone = m.find("Stone"), water = m.find("Water");
+	for (int y = 0; y < side; ++y)
+		for (int x = 0; x < side; ++x) {
+			w.spawn((x / 16 + y / 16) % 2 ? stone : water, x, y, false);
+			if ((x * 7 + y * 13) % 97 == 0) w.addHeat(x, y, 3000);
+		}
+	constexpr int warmup = 3, ticks = 12;
+	double		  ms = 0;
+	for (int t = 0; t < warmup + ticks; ++t) {
+		w.wakeAll();
+		w.step(1.f / 60, s);
+		if (t >= warmup) ms += w.getTimings().heat / ticks;
+	}
+	return mode == Settings::Compute::Gpu && !w.getComputeStatus().heatGpu ? -1.0 : ms;
+}
+
 int main() {
 	HeadlessGL				  context;
 	std::unique_ptr<GpuGravity> gpu;
@@ -67,10 +101,11 @@ int main() {
 	const bool hasGpu = gpu && gpu->isReady();
 	std::printf("CPU threads: %d, GPU: %s\n\n", omp_get_max_threads(),
 				hasGpu ? context.renderer() : "none");
-	std::printf("| Particles | Field samples | Tree nodes | Field CPU (ms) | Field GPU (ms) | Gravity phase CPU / GPU (ms) | Whole tick CPU / GPU (ms) |\n");
-	std::printf("|---:|---:|---:|---:|---:|---:|---:|\n");
+	std::printf("| Particles | Field samples | Tree nodes | Field CPU (ms) | Field GPU (ms) | Gravity phase CPU / GPU (ms) | Whole tick CPU / GPU (ms) | Whole tick, scan on 1 thread (ms) |\n");
+	std::printf("|---:|---:|---:|---:|---:|---:|---:|---:|\n");
 	for (std::size_t n : {10000u, 100000u, 1000000u}) {
 		const Result cpu = measure(n, Settings::Compute::Cpu, nullptr);
+		const Result single = measure(n, Settings::Compute::Cpu, nullptr, 1);
 		Result		 onGpu;
 		if (hasGpu) onGpu = measure(n, Settings::Compute::Gpu, gpu.get());
 		const auto value = [&onGpu](double ms) {
@@ -78,11 +113,24 @@ int main() {
 			std::snprintf(text, sizeof(text), "%.2f", ms);
 			return onGpu.gpu ? std::string(text) : std::string("n/a");
 		};
-		std::printf("| %zu | %zu | %zu | %.2f | %s | %.2f / %s | %.1f / %s |\n",
+		std::printf("| %zu | %zu | %zu | %.2f | %s | %.2f / %s | %.1f / %s | %.1f |\n",
 					cpu.particles, cpu.samples, cpu.nodes, cpu.field,
 					value(onGpu.field).c_str(), cpu.gravity,
 					value(onGpu.gravity).c_str(), cpu.tick,
-					value(onGpu.tick).c_str());
+					value(onGpu.tick).c_str(), single.tick);
+		std::fflush(stdout);
+	}
+	std::unique_ptr<GpuHeat> heat;
+	if (context.ready()) heat = std::make_unique<GpuHeat>();
+	std::printf("\n| Particles (heat only) | Heat, 1 thread (ms) | Heat, %d threads (ms) | Heat, GPU (ms) |\n", omp_get_max_threads());
+	std::printf("|---:|---:|---:|---:|\n");
+	for (std::size_t n : {10000u, 100000u, 1000000u}) {
+		const double one = heatOnly(n, Settings::Compute::Cpu, nullptr, 1);
+		const double all = heatOnly(n, Settings::Compute::Cpu, nullptr, 0);
+		const double onGpu = heat && heat->isReady() ? heatOnly(n, Settings::Compute::Gpu, heat.get(), 0) : -1.0;
+		char gpuText[32] = "n/a";
+		if (onGpu >= 0) std::snprintf(gpuText, sizeof(gpuText), "%.2f", onGpu);
+		std::printf("| %zu | %.2f | %.2f | %s |\n", n, one, all, gpuText);
 		std::fflush(stdout);
 	}
 	return 0;

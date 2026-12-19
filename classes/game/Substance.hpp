@@ -45,6 +45,7 @@ struct StepContext {
 	int	  down;
 	bool  hasDown;
 	int	  maxCells;
+	float airResistance;
 	bool  atmosphere;
 	float ground;
 	float height;

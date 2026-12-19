@@ -2,6 +2,7 @@
 #include "World.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -78,9 +79,160 @@ World &World::diffuseHeat(const StepContext		&context,
 	const std::int32_t		   height = static_cast<std::int32_t>(_config.height);
 	const std::vector<Chunk *> chunks = heatChunks();
 	std::vector<float>		   change(chunks.size(), 0.0f);
+	// The GPU (or compare mode) gets the same job packed; see HeatEvaluator.
+	std::size_t processed = 0;
+	for (const Chunk *chunk : chunks) processed += static_cast<std::size_t>(chunk->count);
+	_compute.heatParticles = processed;
+	_compute.heatGpu = false;
+	_compute.heatCompare = 0.0f;
+	const auto heatStart = std::chrono::steady_clock::now();
+	bool	   wantGpu = false;
+	switch (_computeMode) {
+	case Settings::Compute::Cpu:
+		_compute.heatReason = "CPU (chosen)";
+		break;
+	case Settings::Compute::Gpu:
+		wantGpu = true;
+		break;
+	case Settings::Compute::Auto:
+		// Measured (README): packing and copying the job costs more than
+		// the multithreaded CPU pass at every size, so Auto keeps the CPU.
+		_compute.heatReason = "CPU (auto: faster than the GPU for heat)";
+		break;
+	}
+	if (wantGpu && _heatEvaluator == nullptr)
+		_compute.heatReason = "CPU (GPU unavailable)";
+	std::vector<float>		  gpuResult;
+	std::vector<std::int32_t> compact;
+	bool					  gpuDone = false;
+	if ((wantGpu || _compareCompute) && _heatEvaluator != nullptr &&
+		processed > 0) {
+		// Sources and broken values first, as the CPU pass does.
+		for (Chunk *chunk : chunks)
+			for (const std::int32_t cell : chunk->cells) {
+				if (cell < 0) continue;
+				Particle &particle = _particles[static_cast<std::size_t>(cell)];
+				if (!std::isnan(source[particle.material]))
+					particle.temperature = source[particle.material];
+				if (!std::isfinite(particle.temperature)) {
+					particle.temperature = thermal.ambient;
+					++_clamped;
+				}
+			}
+		HeatEvaluator::Job job;
+		job.size = _size;
+		job.chunks = static_cast<int>(chunks.size());
+		job.substeps = substeps;
+		job.rate = rate;
+		job.h = h;
+		job.air = thermal.airConductivity;
+		job.conductivity = conductivity;
+		job.capacity = capacity;
+		job.source = source;
+		compact.assign(count, -1);
+		for (const Chunk *chunk : chunks)
+			for (const std::int32_t cell : chunk->cells)
+				if (cell >= 0) {
+					compact[static_cast<std::size_t>(cell)] =
+						static_cast<std::int32_t>(job.temperature.size());
+					const Particle &particle = _particles[static_cast<std::size_t>(cell)];
+					job.temperature.push_back(particle.temperature);
+					job.material.push_back(particle.material);
+				}
+		const int blocks = _size / 4;
+		for (const Chunk *chunk : chunks) {
+			const std::int32_t originX = chunk->chunkX << _shift;
+			const std::int32_t originY = chunk->chunkY << _shift;
+			for (int ly = 0; ly < _size; ++ly)
+				for (int lx = 0; lx < _size; ++lx) {
+					const std::int32_t cell =
+						chunk->cells[(static_cast<std::size_t>(ly) << _shift) |
+									 static_cast<std::size_t>(lx)];
+					const std::int32_t x = originX + lx, y = originY + ly;
+					const bool		   outside =
+						fixed && (x < 0 || y < 0 || x >= width || y >= height);
+					job.cells.push_back(cell >= 0 ? compact[static_cast<std::size_t>(cell)]
+										: outside ? heatCode(x, y, compact)
+												  : -1);
+				}
+			for (int side = 0; side < 4; ++side)
+				for (int p = 0; p < _size; ++p) {
+					const std::int32_t x = side == 0   ? originX + _size
+										   : side == 2 ? originX - 1
+													   : originX + p;
+					const std::int32_t y = side == 1   ? originY + _size
+										   : side == 3 ? originY - 1
+													   : originY + p;
+					job.edges.push_back(heatCode(x, y, compact));
+				}
+			for (int by = 0; by < blocks; ++by)
+				for (int bx = 0; bx < blocks; ++bx) {
+					float air = thermal.ambient;
+					if (thermal.lapseRate > 0.0f) {
+						const LocalGravity g =
+							gravityAtPoint(originX + bx * 4 + 2.0f, originY + by * 4 + 2.0f);
+						if (g.hasDown)
+							air = std::max(absoluteZero,
+										   thermal.ambient -
+											   thermal.lapseRate * std::max(0.0f, g.height));
+					}
+					job.ambient.push_back(air);
+				}
+		}
+		std::string reason;
+		gpuDone = _heatEvaluator->diffuse(job, gpuResult, reason);
+		if (!gpuDone && wantGpu) _compute.heatReason = "CPU (GPU failed: " + reason + ")";
+	}
+	if (gpuDone && wantGpu && !_compareCompute) {
+		_compute.heatGpu = true;
+		_compute.heatReason = "GPU";
+#pragma omp parallel for schedule(dynamic, 4) num_threads(_scanThreads)
+		for (long c = 0; c < static_cast<long>(chunks.size()); ++c) {
+			float most = 0.0f;
+			for (const std::int32_t cell : chunks[static_cast<std::size_t>(c)]->cells) {
+				if (cell < 0) continue;
+				Particle &particle = _particles[static_cast<std::size_t>(cell)];
+				const float after =
+					gpuResult[static_cast<std::size_t>(compact[static_cast<std::size_t>(cell)])];
+				most = std::max(most, std::abs(after - particle.temperature));
+				particle.temperature = after;
+			}
+			change[static_cast<std::size_t>(c)] = most;
+		}
+		_compute.heatMs = std::chrono::duration<float, std::milli>(
+							  std::chrono::steady_clock::now() - heatStart)
+							  .count();
+		return finishHeat(chunks, change, showHeat);
+	}
+	if (wantGpu && _compareCompute && gpuDone) {
+		_compute.heatGpu = true;
+		_compute.heatReason = "GPU (compare: CPU result kept)";
+	}
+
+	// Gather form, in parallel over chunks: each particle sums the flow from
+	// its four sides into its own delta. A pair's flow is computed by both
+	// sides with the same operands, so j's share is exactly -i's and energy
+	// is conserved, with no thread writing another particle's delta.
+	const long	jobs = static_cast<long>(chunks.size());
+	std::size_t clamped = 0;
+	_heatDelta.resize(count);
 	for (int substep = 0; substep < substeps; ++substep) {
-		_heatDelta.assign(count, 0.0f);
-		for (Chunk *chunk : chunks) {
+#pragma omp parallel for schedule(dynamic, 4) reduction(+ : clamped) num_threads(_scanThreads)
+		for (long c = 0; c < jobs; ++c)
+			for (const std::int32_t cell : chunks[static_cast<std::size_t>(c)]->cells) {
+				if (cell < 0) continue;
+				Particle &particle = _particles[static_cast<std::size_t>(cell)];
+				if (!std::isnan(source[particle.material]))
+					particle.temperature = source[particle.material];
+				// A broken temperature is reset before it can spread.
+				if (!std::isfinite(particle.temperature)) {
+					particle.temperature = thermal.ambient;
+					++clamped;
+				}
+			}
+#pragma omp parallel for schedule(dynamic, 4) num_threads(_scanThreads)
+		for (long c = 0; c < jobs; ++c) {
+			Chunk			  *chunk = chunks[static_cast<std::size_t>(c)];
 			const std::int32_t originX = chunk->chunkX << _shift;
 			const std::int32_t originY = chunk->chunkY << _shift;
 			for (const std::int32_t cell : chunk->cells) {
@@ -88,14 +240,11 @@ World &World::diffuseHeat(const StepContext		&context,
 				const std::size_t i = static_cast<std::size_t>(cell);
 				Particle		 &particle = _particles[i];
 				const float		  ki = conductivity[particle.material];
-				if (!std::isnan(source[particle.material]))
-					particle.temperature = source[particle.material];
-				// A broken temperature is reset before it can spread.
-				if (!std::isfinite(particle.temperature)) {
-					particle.temperature = thermal.ambient;
-					++_clamped;
+				float			  delta = 0.0f;
+				if (ki <= 0.0f) {
+					_heatDelta[i] = 0.0f;
+					continue;
 				}
-				if (ki <= 0.0f) continue;
 				const float ci = capacity[particle.material];
 				float		ambient = std::numeric_limits<float>::quiet_NaN();
 				for (std::size_t s = 0; s < std::size(sides); ++s) {
@@ -108,8 +257,8 @@ World &World::diffuseHeat(const StepContext		&context,
 					// Fast path inside the chunk (and the world); the edges
 					// of a chunk go through the edge rules.
 					if (lx >= 0 && lx < _size && ly >= 0 && ly < _size &&
-						(!fixed || (nx >= 0 && ny >= 0 && nx < width &&
-									ny < height))) {
+						(!fixed ||
+						 (nx >= 0 && ny >= 0 && nx < width && ny < height))) {
 						other = chunk->cells[(static_cast<std::size_t>(ly)
 											  << _shift) |
 											 static_cast<std::size_t>(lx)];
@@ -117,9 +266,10 @@ World &World::diffuseHeat(const StepContext		&context,
 					} else {
 						const Target target = resolve(nx, ny);
 						air = isAir(target.cell);
-						if (target.cell == Cell::Occupied && s < 2) {
+						if (target.cell == Cell::Occupied) {
 							const Chunk *near =
 								findChunk(target.x >> _shift, target.y >> _shift);
+							// Only with particles that get updated too.
 							if (near->heatMark)
 								other = near->cells[local(target.x, target.y)];
 						}
@@ -130,46 +280,65 @@ World &World::diffuseHeat(const StepContext		&context,
 							ambient = ambientAt(particle, thermal);
 						const float g =
 							rate * h * harmonic(ki, thermal.airConductivity);
-						_heatDelta[i] +=
-							g * (ambient - particle.temperature) / ci;
+						delta += g * (ambient - particle.temperature) / ci;
 						continue;
 					}
-					// Each pair once: only through the right and bottom
-					// sides, and only with particles that get updated too.
-					if (s >= 2 || other < 0) continue;
-					const std::size_t j = static_cast<std::size_t>(other);
-					const Particle &neighbour = _particles[j];
-					const float		kj = conductivity[neighbour.material];
-					const float		flow =
-						rate * h * harmonic(ki, kj) *
-						(neighbour.temperature - particle.temperature);
-					_heatDelta[i] += flow / ci;
-					_heatDelta[j] -= flow / capacity[neighbour.material];
+					if (other < 0) continue;
+					const Particle &neighbour =
+						_particles[static_cast<std::size_t>(other)];
+					const float kj = conductivity[neighbour.material];
+					delta += rate * h * harmonic(ki, kj) *
+							 (neighbour.temperature - particle.temperature) / ci;
 				}
+				_heatDelta[i] = delta;
 			}
 		}
-		for (std::size_t c = 0; c < chunks.size(); ++c) {
-			Chunk *chunk = chunks[c];
+#pragma omp parallel for schedule(dynamic, 4) reduction(+ : clamped) num_threads(_scanThreads)
+		for (long c = 0; c < jobs; ++c) {
+			const Chunk *chunk = chunks[static_cast<std::size_t>(c)];
+			float		 most = change[static_cast<std::size_t>(c)];
 			for (const std::int32_t cell : chunk->cells) {
 				if (cell < 0) continue;
 				Particle &particle = _particles[static_cast<std::size_t>(cell)];
 				if (!std::isnan(source[particle.material])) continue;
 				const float before = particle.temperature;
-				float		after = before + _heatDelta[static_cast<std::size_t>(cell)];
+				float after = before + _heatDelta[static_cast<std::size_t>(cell)];
 				if (!std::isfinite(after)) {
 					after = thermal.ambient;
-					++_clamped;
+					++clamped;
 				} else if (after < absoluteZero || after > maxTemperature) {
 					after = std::clamp(after, absoluteZero, maxTemperature);
-					++_clamped;
+					++clamped;
 				}
 				particle.temperature = after;
-				change[c] = std::max(change[c], std::abs(after - before));
+				most = std::max(most, std::abs(after - before));
 			}
+			change[static_cast<std::size_t>(c)] = most;
 		}
 	}
-	// A chunk whose temperatures stopped changing cools off and is skipped
-	// until something moves, reacts or is heated near it.
+	_clamped += clamped;
+	if (_compareCompute && gpuDone) {
+		float worst = 0.0f;
+		for (const Chunk *chunk : chunks)
+			for (const std::int32_t cell : chunk->cells)
+				if (cell >= 0)
+					worst = std::max(
+						worst,
+						std::abs(gpuResult[static_cast<std::size_t>(
+									 compact[static_cast<std::size_t>(cell)])] -
+								 _particles[static_cast<std::size_t>(cell)].temperature));
+		_compute.heatCompare = worst;
+	}
+	_compute.heatMs = std::chrono::duration<float, std::milli>(
+						  std::chrono::steady_clock::now() - heatStart)
+						  .count();
+	return finishHeat(chunks, change, showHeat);
+}
+
+// A chunk whose temperatures stopped changing cools off and is skipped
+// until something moves, reacts or is heated near it.
+World &World::finishHeat(const std::vector<Chunk *> &chunks,
+						 const std::vector<float> &change, bool showHeat) {
 	for (std::size_t c = 0; c < chunks.size(); ++c) {
 		Chunk *chunk = chunks[c];
 		chunk->heatMark = false;
@@ -186,6 +355,29 @@ World &World::diffuseHeat(const StepContext		&context,
 // Chunks that are awake or still changing temperature, plus their
 // neighbours so heat crosses chunk borders. Fixed worlds with a wrap edge
 // take every chunk, because wrapped neighbours aren't adjacent chunks.
+// The heat-job code of the cell at (x, y), as HeatEvaluator describes.
+std::int32_t World::heatCode(std::int32_t x, std::int32_t y,
+							 const std::vector<std::int32_t> &compact) const {
+	const Target target = resolve(x, y);
+	if (isAir(target.cell)) return -1;
+	if (target.cell != Cell::Occupied) return -2;
+	const Chunk *near = findChunk(target.x >> _shift, target.y >> _shift);
+	if (!near->heatMark) return -2;
+	const std::int32_t index = near->cells[local(target.x, target.y)];
+	const std::int32_t code = compact[static_cast<std::size_t>(index)];
+	if (code < 0) return -2;
+	const bool wrapped = target.x != x || target.y != y;
+	const bool inWorld = !isFixed() || (x >= 0 && y >= 0 &&
+										x < static_cast<std::int32_t>(_config.width) &&
+										y < static_cast<std::int32_t>(_config.height));
+	return wrapped && !inWorld ? -(code + 10) : code;
+}
+
+World &World::setHeatEvaluator(HeatEvaluator *evaluator) noexcept {
+	_heatEvaluator = evaluator;
+	return *this;
+}
+
 std::vector<Chunk *> World::heatChunks() {
 	std::vector<Chunk *> chunks;
 	const auto			 mark = [&chunks](Chunk *chunk) {

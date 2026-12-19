@@ -47,6 +47,10 @@ Every keyboard shortcut can be remapped in `config/settings.json` under
 Starting presets (World tab): Empty, Flat ground, Planet (n-body), Hourglass,
 Volcano, Rain.
 
+Heavier materials fall faster through air (Gravity tab, "Air resistance";
+0 is a vacuum where everything falls alike). Stone is rigid by default and
+never falls; untick Rigid in the Materials tab to drop it.
+
 ## Tests
 
 ```sh
@@ -73,20 +77,35 @@ n-body gravity and every chunk kept awake, so the field is sampled at every
 nothing). Heat and reactions off. "Field" is the evaluation of the field at
 the block centres, the part that moves to the GPU; "gravity phase" adds the
 mass aggregation, tree build and surface potential, which stay on the CPU;
-"whole tick" includes the falling-sand scan, which is still single-threaded.
+"whole tick" includes the falling-sand scan (multithreaded, last column on
+one thread).
 
 <!-- BENCH-TABLE -->
 4 CPU threads (OpenMP), NVIDIA GeForce RTX 3050, θ 0.6, mean of 12 ticks.
+On the GPU path the tree is built on the GPU too (LBVH) from 16k masses.
 
-| Particles | Field samples | Tree nodes | Field CPU (ms) | Field GPU (ms) | Gravity phase CPU / GPU (ms) | Whole tick CPU / GPU (ms) |
-|---:|---:|---:|---:|---:|---:|---:|
-| 9984 | 2304 | 918 | 0.65 | 0.24 | 0.88 / 0.47 | 4.0 / 3.47 |
-| 99992 | 9472 | 8600 | 6.17 | 1.23 | 8.21 / 3.31 | 39.5 / 34.66 |
-| 999972 | 72960 | 84141 | 72.88 | 31.97 | 94.60 / 53.80 | 413.1 / 372.94 |
+| Particles | Field samples | Tree nodes | Field CPU (ms) | Field GPU (ms) | Gravity phase CPU / GPU (ms) | Whole tick CPU / GPU (ms) | Whole tick, scan on 1 thread (ms) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 9984 | 2304 | 918 | 0.76 | 0.65 | 1.01 / 0.86 | 4.0 / 3.64 | 4.7 |
+| 99992 | 9472 | 8600 | 6.26 | 1.49 | 8.45 / 3.38 | 21.5 / 22.17 | 46.2 |
+| 999972 | 72960 | 84141 | 72.77 | 15.37 | 94.29 / 31.38 | 206.9 / 144.40 | 479.3 |
 
-The GPU field is 2.3–5× faster than the CPU field. At 1M particles the
-falling-sand scan is most of the tick, so it is the next thing to speed up
-(see the M5 "later" items in `docs/ROADMAP.md`). GPU numbers depend on its
-clock: a run made while a game kept the GPU busy measured ~8 ms for the 1M
-field, so an otherwise idle GPU may not be at full speed here.
-<!-- /BENCH-TABLE -->
+Heat diffusion alone (`heatOnly` in `tests/bench.cpp`: a packed square of
+stone and water with hot spots, every chunk kept warm):
+
+| Particles | Heat, 1 thread (ms) | Heat, 4 threads (ms) | Heat, GPU (ms) |
+|---:|---:|---:|---:|
+| 10000 | 0.46 | 1.02 | 0.78 |
+| 100000 | 4.79 | 2.07 | 3.32 |
+| 1000000 | 56.12 | 23.03 | 36.95 |
+
+- The multithreaded scan more than halves the tick at 100k and 1M
+  particles (46.2 → 21.5 ms, 479 → 207 ms), with the same result for any
+  thread count.
+- The GPU field (with its own tree) is 2–5× faster than the CPU field at
+  100k and 1M (4.2× and 4.7× in this run). GPU timings move a lot between runs with the GPU's clock: over
+  three runs the 1M field took 15–34 ms and the 100k whole tick 16–22 ms.
+- GPU heat is slower than the multithreaded CPU pass at every size: packing
+  the chunks and copying them each tick costs more than the arithmetic it
+  saves. Auto therefore keeps heat on the CPU; choosing GPU still runs it.
+<!-- /BENCH-TABLE --><!-- /BENCH-TABLE -->

@@ -3,6 +3,7 @@
 
 #include "raylib.h"
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -27,13 +28,18 @@ struct Chunk {
 	bool					  hasField;
 	bool					  hasMass;
 	Texture2D				  texture;
-	std::int32_t			  count;
+	// Written from two scan threads when a particle crosses into a
+	// neighbour chunk, hence atomic.
+	std::atomic<std::int32_t> count;
 	int						  awake;
 	int						  emptyTicks;
 	int						  heat;
-	bool					  changed;
-	bool					  active;
-	bool					  pixelsDirty;
+	std::atomic<bool>		  changed;
+	std::atomic<bool>		  active;
+	std::atomic<bool>		  pixelsDirty;
+	// Occupancy at the start of the tick, for far reads during the scan.
+	std::vector<std::uint64_t> snapshot;
+	std::uint64_t			  snapshotTick;
 	bool					  heatMark;
 
 	Chunk(std::int32_t x, std::int32_t y, int size)
@@ -41,7 +47,7 @@ struct Chunk {
 		  cells(static_cast<std::size_t>(size) * size, -1), fieldTick(0),
 		  hasField(false), hasMass(false), texture(),
 		  count(0), awake(0), emptyTicks(0), heat(0), changed(false),
-		  active(false), pixelsDirty(true), heatMark(false) {
+		  active(false), pixelsDirty(true), snapshotTick(0), heatMark(false) {
 	}
 	Chunk(const Chunk &other) = delete;
 	Chunk &operator=(const Chunk &other) = delete;

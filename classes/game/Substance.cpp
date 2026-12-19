@@ -167,10 +167,11 @@ bool Liquid::flowSideways(World &world, std::size_t index, int down) const {
 		for (int k = 1; k <= reach; ++k) {
 			const std::int32_t x = particle.x + side.x * k;
 			const std::int32_t y = particle.y + side.y * k;
-			const World::Cell  cell = world.probe(x, y);
+			const World::Cell  cell = world.probeFar(x, y, particle.x, particle.y);
 			if (cell != World::Cell::Free && cell != World::Cell::Void) break;
 			run = k;
-			const World::Cell under = world.probe(x + below.x, y + below.y);
+			const World::Cell under =
+				world.probeFar(x + below.x, y + below.y, particle.x, particle.y);
 			if (under == World::Cell::Free || under == World::Cell::Void) {
 				drop = k;
 				break;

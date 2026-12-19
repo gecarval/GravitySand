@@ -175,7 +175,10 @@ std::string Hud::gravityText(const Frame &frame) const {
 	std::string				 text = "Gravity:";
 	if (gravity.uniform && gravity.uniformStrength > 0.0f)
 		text += TextFormat(" uniform %.0f", gravity.uniformStrength);
-	if (gravity.nbody)
+	if (gravity.nbody && frame.world.getComputeStatus().gpuTree)
+		text += TextFormat(" n-body (tree built on the GPU, %zu samples)",
+						   frame.world.getFieldEvaluations());
+	else if (gravity.nbody)
 		text += TextFormat(" n-body (%zu nodes, %zu samples)",
 						   frame.world.getGravityField().getNodes().size(),
 						   frame.world.getFieldEvaluations());
@@ -243,6 +246,14 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 		world,
 		TextFormat("Seed %d", static_cast<int>(config.seed)),
 		computeText(frame),
+		TextFormat("Heat: %s, %zu particles in %.2f ms%s",
+				   frame.world.getComputeStatus().heatReason.c_str(),
+				   frame.world.getComputeStatus().heatParticles,
+				   frame.world.getComputeStatus().heatMs,
+				   frame.settings.debug.compareCompute
+					   ? TextFormat(", CPU/GPU max diff %.3f C",
+									frame.world.getComputeStatus().heatCompare)
+					   : ""),
 		TextFormat("Tick %.2f ms: gravity %.2f scan %.2f heat %.2f "
 				   "reactions %.2f settle %.2f",
 				   frame.world.getTimings().total,

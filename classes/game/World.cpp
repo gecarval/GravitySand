@@ -4,11 +4,19 @@
 #include "Profiler.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <numbers>
+#include <omp.h>
+
+static std::uint64_t nextGeneration() noexcept {
+	static std::atomic<std::uint64_t> counter{0};
+	return ++counter;
+}
 
 static const raylib::Color worldColor(8, 10, 32, 255);
 
@@ -16,7 +24,7 @@ World::World(const Settings::World &config, const MaterialRegistry &materials,
 			 const ReactionTable *reactions)
 	: _config(config), _materials(materials), _reactions(reactions),
 	  _random(static_cast<std::uint64_t>(config.seed)),
-	  _capacity(static_cast<std::size_t>(config.maxParticles)), _cache(nullptr),
+	  _capacity(static_cast<std::size_t>(config.maxParticles)), _generation(0),
 	  _shift(std::countr_zero(static_cast<unsigned>(config.getChunkCells()))),
 	  _size(config.getChunkCells()), _mask(config.getChunkCells() - 1),
 	  _parity(0), _chunkLimitHit(false), _awakeChunks(0), _stepped(0),
@@ -26,9 +34,12 @@ World::World(const Settings::World &config, const MaterialRegistry &materials,
 	  _uniformOn(false), _uniformX(0.0f), _uniformY(0.0f),
 	  _uniformStrength(0.0f), _uniformDown(2), _gMin(0.0f),
 	  _phiSurface(0.0f), _gSurface(0.0f), _tick(0), _fieldEvaluations(0), _gravityMs(0.0f),
-	  _blocks(config.getChunkCells() / _blockSize), _evaluator(nullptr),
-	  _computeMode(Settings::Compute::Auto), _compareCompute(false),
-	  _recording(false), _tracked(npos) {
+	  _blocks(config.getChunkCells() / _blockSize), _evaluator(nullptr), _heatEvaluator(nullptr),
+	  _computeMode(Settings::Compute::Auto), _compareCompute(false), _gpuTree(false), _cpuTreeBuilt(false),
+	  _treeOriginX(0.0), _treeOriginY(0.0),
+	  _recording(false), _tracked(npos), _farLimit(1 << 20), _scanThreads(1),
+	  _scanParallel(false) {
+	_generation = nextGeneration();
 	_particles.reserve(_capacity);
 	_isWater.assign(_materials.size(), 0);
 	for (const char *name : {"Water", "Water vapour", "Cloud", "Ice", "Snow"}) {
@@ -45,21 +56,36 @@ std::uint64_t World::key(std::int32_t chunkX, std::int32_t chunkY) noexcept {
 		   static_cast<std::uint32_t>(chunkY);
 }
 
+World::ScanState *&World::scanState() noexcept {
+	static thread_local ScanState *state = nullptr;
+	return state;
+}
+
+// A one-chunk cache per thread, valid while the world's generation matches
+// (no chunk freed since, and the same world), so scan and heat threads
+// never share it.
 Chunk *World::findChunk(std::int32_t chunkX, std::int32_t chunkY) const {
-	if (_cache != nullptr && _cache->chunkX == chunkX &&
-		_cache->chunkY == chunkY)
-		return _cache;
+	struct Slot {
+		std::uint64_t generation = 0;
+		Chunk		 *chunk = nullptr;
+	};
+	static thread_local Slot slot;
+	if (slot.generation == _generation && slot.chunk != nullptr &&
+		slot.chunk->chunkX == chunkX && slot.chunk->chunkY == chunkY)
+		return slot.chunk;
 	const auto found = _chunks.find(key(chunkX, chunkY));
 	if (found == _chunks.end()) return nullptr;
-	_cache = found->second.get();
-	return _cache;
+	slot = Slot{_generation, found->second.get()};
+	return slot.chunk;
 }
 
 Chunk *World::chunkAt(std::int32_t x, std::int32_t y, bool create) {
 	const std::int32_t chunkX = x >> _shift;
 	const std::int32_t chunkY = y >> _shift;
 	Chunk			  *chunk = findChunk(chunkX, chunkY);
-	if (chunk != nullptr || !create) return chunk;
+	// The chunk map never grows during the scan (createScanRing() made the
+	// chunks a particle can reach).
+	if (chunk != nullptr || !create || scanState() != nullptr) return chunk;
 	if (!canCreateChunk()) {
 		_chunkLimitHit = true;
 		return nullptr;
@@ -67,9 +93,9 @@ Chunk *World::chunkAt(std::int32_t x, std::int32_t y, bool create) {
 	std::unique_ptr<Chunk> created =
 		std::make_unique<Chunk>(chunkX, chunkY, _size);
 	created->awake = _wakeTicks;
-	_cache = created.get();
+	Chunk *made = created.get();
 	_chunks.emplace(key(chunkX, chunkY), std::move(created));
-	return _cache;
+	return made;
 }
 
 std::size_t World::local(std::int32_t x, std::int32_t y) const noexcept {
@@ -89,7 +115,8 @@ static std::int32_t wrapped(std::int32_t value, std::int32_t length) {
 
 // Where a move to (x, y) ends up: edge rules apply first in Fixed worlds,
 // then the cell decides. A missing chunk is free while new ones can be made.
-World::Target World::resolve(std::int32_t x, std::int32_t y) const {
+// Edge rules only: Blocked / Void, or Free with the coordinates wrapped.
+World::Target World::edges(std::int32_t x, std::int32_t y) const {
 	if (isFixed()) {
 		const std::int32_t width = static_cast<std::int32_t>(_config.width);
 		const std::int32_t height = static_cast<std::int32_t>(_config.height);
@@ -117,11 +144,40 @@ World::Target World::resolve(std::int32_t x, std::int32_t y) const {
 			}
 		}
 	}
-	const Chunk *chunk = findChunk(x >> _shift, y >> _shift);
+	return Target{Cell::Free, x, y};
+}
+
+World::Target World::resolve(std::int32_t x, std::int32_t y) const {
+	const Target target = edges(x, y);
+	if (target.cell != Cell::Free) return target;
+	const Chunk *chunk = findChunk(target.x >> _shift, target.y >> _shift);
 	if (chunk == nullptr)
-		return Target{canCreateChunk() ? Cell::Free : Cell::Blocked, x, y};
-	return Target{chunk->cells[local(x, y)] < 0 ? Cell::Free : Cell::Occupied,
-				  x, y};
+		return Target{canCreateChunk() && scanState() == nullptr ? Cell::Free
+																 : Cell::Blocked,
+					  target.x, target.y};
+	return Target{chunk->cells[local(target.x, target.y)] < 0 ? Cell::Free
+															  : Cell::Occupied,
+				  target.x, target.y};
+}
+
+// A read further than _farLimit from the particle being stepped may land
+// where another scan thread is writing, so it reads the occupancy at the
+// start of the tick instead. Same rule with one thread or many, so the
+// thread count never changes the result.
+World::Cell World::probeFar(std::int32_t x, std::int32_t y, std::int32_t fromX,
+							std::int32_t fromY) const {
+	if (scanState() == nullptr ||
+		(std::abs(x - fromX) <= _farLimit && std::abs(y - fromY) <= _farLimit))
+		return probe(x, y);
+	const Target target = edges(x, y);
+	if (target.cell != Cell::Free) return target.cell;
+	const Chunk *chunk = findChunk(target.x >> _shift, target.y >> _shift);
+	if (chunk == nullptr) return Cell::Blocked;
+	const std::size_t cell = local(target.x, target.y);
+	if (chunk->snapshotTick != _tick)
+		return chunk->cells[cell] < 0 ? Cell::Free : Cell::Occupied;
+	return (chunk->snapshot[cell >> 6] >> (cell & 63)) & 1u ? Cell::Occupied
+															: Cell::Free;
 }
 
 World &World::place(std::size_t index, std::int32_t x, std::int32_t y) {
@@ -160,7 +216,11 @@ World &World::wakeAround(std::int32_t x, std::int32_t y) {
 // rises into a heavier fluid against it. The chance per try is
 // 1 - lighter / heavier, so equal densities never swap.
 bool World::displace(std::size_t index, const Target &target, int dx, int dy) {
-	if (!_hasDown) return false;
+	const ScanState *state = scanState();
+	const bool		 hasDown = state != nullptr ? state->hasDown : _hasDown;
+	const float		 downX = state != nullptr ? state->downX : _downX;
+	const float		 downY = state != nullptr ? state->downY : _downY;
+	if (!hasDown) return false;
 	Chunk			  *targetChunk = findChunk(target.x >> _shift, target.y >> _shift);
 	const std::size_t  other = static_cast<std::size_t>(
 		 targetChunk->cells[local(target.x, target.y)]);
@@ -169,15 +229,15 @@ bool World::displace(std::size_t index, const Target &target, int dx, int dy) {
 	const Substance::Properties &a = _materials.at(mover.material).getProperties();
 	const Substance::Properties &b = _materials.at(fluid.material).getProperties();
 	if (a.rigid || b.rigid || b.kind == Substance::Kind::Solid) return false;
-	const float along = static_cast<float>(dx) * _downX +
-						static_cast<float>(dy) * _downY;
+	const float along = static_cast<float>(dx) * downX +
+						static_cast<float>(dy) * downY;
 	const bool sinks = a.density > b.density && along > 0.0f;
 	const bool rises = a.density < b.density && along < 0.0f;
 	if (!sinks && !rises) return false;
 	const float heavier = std::max(a.density, b.density);
 	const float chance =
 		heavier > 0.0f ? 1.0f - std::min(a.density, b.density) / heavier : 0.0f;
-	if (!_random.chance(chance)) {
+	if (!random().chance(chance)) {
 		mover.still = 0;
 		return false;
 	}
@@ -261,6 +321,18 @@ bool World::travel(std::size_t index, const StepContext &context,
 	Particle &particle = _particles[index];
 	particle.velocityX += accelerationX * context.dt;
 	particle.velocityY += accelerationY * context.dt;
+	// Air resistance: quadratic drag over density, so the terminal speed
+	// grows with sqrt(density) and stone outfalls sand, sand outfalls snow.
+	// Gases float on their own rules. Applied implicitly, so it is stable.
+	if (context.airResistance > 0.0f &&
+		properties.kind != Substance::Kind::Gas && properties.density > 0.0f) {
+		const float speed =
+			std::hypot(particle.velocityX, particle.velocityY);
+		const float keep = 1.0f / (1.0f + context.airResistance * speed *
+											  context.dt / properties.density);
+		particle.velocityX *= keep;
+		particle.velocityY *= keep;
+	}
 	if (properties.drag > 0.0f) {
 		const float keep = std::max(0.0f, 1.0f - properties.drag * context.dt);
 		particle.velocityX *= keep;
@@ -307,6 +379,13 @@ bool World::travel(std::size_t index, const StepContext &context,
 }
 
 World &World::remove(std::size_t index) {
+	// During the scan the slot stays until the pass ends (swap-remove would
+	// move a particle another thread may be stepping).
+	if (ScanState *state = scanState()) {
+		unplace(_particles[index]);
+		state->dead.push_back(index);
+		return *this;
+	}
 	unplace(_particles[index]);
 	const std::size_t last = _particles.size() - 1;
 	if (_tracked == index)
@@ -335,7 +414,8 @@ Particle &World::particle(std::size_t index) noexcept {
 }
 
 Random &World::random() noexcept {
-	return _random;
+	ScanState *state = scanState();
+	return state != nullptr ? state->random : _random;
 }
 
 World::Spawn World::spawn(std::size_t material, std::int32_t x,
@@ -554,6 +634,7 @@ StepContext World::contextFor(float dt, const Settings &settings) {
 	StepContext				 context{};
 	context.dt = dt;
 	context.maxCells = static_cast<int>(gravity.maxSpeed);
+	context.airResistance = gravity.airResistance;
 	context.down = 2;
 	context.atmosphere = settings.atmosphere.enabled;
 	context.airDensity = settings.atmosphere.airDensity;
@@ -562,6 +643,8 @@ StepContext World::contextFor(float dt, const Settings &settings) {
 	context.bandThickness = settings.atmosphere.bandThickness;
 	_hasDown = false;
 	_gMin = gravity.minimum;
+	_computeMode = settings.debug.getCompute();
+	_compareCompute = settings.debug.compareCompute;
 	_uniformOn = gravity.uniform && gravity.uniformStrength > 0.0f;
 	_uniformX = 0.0f;
 	_uniformY = 0.0f;
@@ -739,13 +822,151 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 				(particle.state & ~Particle::parityBit) | _parity);
 			if (_sleepEnabled && particle.still >= _sleepTicks) continue;
 			if (particle.still < 255) ++particle.still;
-			++_stepped;
+			++scanState()->stepped;
 			applyGravity(local, particle);
 			_materials.at(particle.material)
 				.step(*this, static_cast<std::size_t>(index), local);
 		}
 	}
 	return *this;
+}
+
+// Infinite worlds: the chunks next to awake, non-empty chunks exist before
+// the scan, since the chunk map can't grow while threads read it. They start
+// asleep, so the ring doesn't spread.
+World &World::createScanRing() {
+	std::vector<std::pair<std::int32_t, std::int32_t>> missing;
+	for (const Chunk *chunk : sortedChunks()) {
+		if (chunk->awake <= 0 || chunk->count == 0) continue;
+		for (int dy = -1; dy <= 1; ++dy)
+			for (int dx = -1; dx <= 1; ++dx)
+				if (findChunk(chunk->chunkX + dx, chunk->chunkY + dy) == nullptr)
+					missing.emplace_back(chunk->chunkX + dx, chunk->chunkY + dy);
+	}
+	for (const auto &[chunkX, chunkY] : missing) {
+		if (findChunk(chunkX, chunkY) != nullptr) continue;
+		if (!canCreateChunk()) {
+			_chunkLimitHit = true;
+			break;
+		}
+		_chunks.emplace(key(chunkX, chunkY),
+						std::make_unique<Chunk>(chunkX, chunkY, _size));
+	}
+	return *this;
+}
+
+// Occupancy bits of the awake chunks and their neighbours (the only places
+// written this tick), for probeFar().
+World &World::takeSnapshots() {
+	const std::size_t words = (static_cast<std::size_t>(_size) * _size + 63) / 64;
+	const auto		  take = [this, words](Chunk *chunk) {
+		 if (chunk == nullptr || chunk->snapshotTick == _tick) return;
+		 chunk->snapshot.assign(words, 0);
+		 for (std::size_t cell = 0; cell < chunk->cells.size(); ++cell)
+			 if (chunk->cells[cell] >= 0)
+				 chunk->snapshot[cell >> 6] |= std::uint64_t{1} << (cell & 63);
+		 chunk->snapshotTick = _tick;
+	};
+	for (Chunk *chunk : sortedChunks()) {
+		if (chunk->awake <= 0) continue;
+		for (int dy = -1; dy <= 1; ++dy)
+			for (int dx = -1; dx <= 1; ++dx)
+				take(findChunk(chunk->chunkX + dx, chunk->chunkY + dy));
+	}
+	return *this;
+}
+
+// Removals deferred during a pass, highest index first: every slot above
+// the one being filled is already gone, so the particle moved down is alive.
+World &World::eraseDead(std::vector<std::size_t> &dead) {
+	std::sort(dead.begin(), dead.end(), std::greater<>());
+	dead.erase(std::unique(dead.begin(), dead.end()), dead.end());
+	for (std::size_t index : dead) {
+		const std::size_t last = _particles.size() - 1;
+		if (_tracked == index)
+			_tracked = npos;
+		else if (_tracked == last)
+			_tracked = index;
+		if (index != last) {
+			_particles[index] = _particles[last];
+			const Particle &moved = _particles[index];
+			findChunk(moved.x >> _shift, moved.y >> _shift)
+				->cells[local(moved.x, moved.y)] = static_cast<std::int32_t>(index);
+		}
+		_particles.pop_back();
+	}
+	return *this;
+}
+
+// Chunks in four checkerboard passes. Chunks of one pass are two chunks
+// apart and a particle writes at most _farLimit cells from itself, so when
+// 2 * _farLimit fits in a chunk they never touch the same cells and run in
+// parallel. Each chunk has its own random stream seeded by (seed, tick,
+// chunk) and removals wait for the end of the pass, so the result is the
+// same for any number of threads.
+World &World::scanAll(const StepContext &context, const Settings &settings) {
+	PROFILE_ZONE("scan");
+	int fluidity = 0;
+	for (std::size_t m = 0; m < _materials.size(); ++m)
+		fluidity = std::max(fluidity, _materials.at(m).getProperties().fluidity);
+	_farLimit = context.maxCells + fluidity + 4;
+	_scanThreads = settings.time.threads >= 1.0f
+					   ? static_cast<int>(settings.time.threads)
+					   : omp_get_max_threads();
+	bool safe = 2 * _farLimit <= _size;
+	if (isFixed()) {
+		const std::int32_t pair = 2 * _size;
+		const bool wrapX = _config.getEdge(Settings::sideLeft) == Settings::Edge::Wrap ||
+						   _config.getEdge(Settings::sideRight) == Settings::Edge::Wrap;
+		const bool wrapY = _config.getEdge(Settings::sideTop) == Settings::Edge::Wrap ||
+						   _config.getEdge(Settings::sideBottom) == Settings::Edge::Wrap;
+		if (wrapX && static_cast<std::int32_t>(_config.width) % pair != 0) safe = false;
+		if (wrapY && static_cast<std::int32_t>(_config.height) % pair != 0) safe = false;
+	} else {
+		createScanRing();
+	}
+	takeSnapshots();
+	const std::vector<Chunk *> awake = awakeChunksInOrder(context);
+	const std::uint64_t		   seed = static_cast<std::uint64_t>(_config.seed);
+	_scanParallel = false;
+	for (int pass = 0; pass < 4; ++pass) {
+		std::vector<Chunk *> chunks;
+		for (Chunk *chunk : awake)
+			if (((chunk->chunkX & 1) | ((chunk->chunkY & 1) << 1)) == pass)
+				chunks.push_back(chunk);
+		if (chunks.empty()) continue;
+		std::vector<ScanState> states(chunks.size());
+		for (std::size_t i = 0; i < chunks.size(); ++i)
+			states[i].random.reseed(
+				seed * 0x9E3779B97F4A7C15ull ^ _tick * 0xD1B54A32D192ED03ull ^
+				(static_cast<std::uint64_t>(static_cast<std::uint32_t>(chunks[i]->chunkX))
+				 << 32) ^
+				static_cast<std::uint32_t>(chunks[i]->chunkY));
+		const bool parallel = safe && _scanThreads > 1 && chunks.size() > 1;
+		_scanParallel = _scanParallel || parallel;
+		const long count = static_cast<long>(chunks.size());
+#pragma omp parallel for schedule(dynamic, 1) num_threads(_scanThreads) if (parallel)
+		for (long i = 0; i < count; ++i) {
+			scanState() = &states[static_cast<std::size_t>(i)];
+			scan(*chunks[static_cast<std::size_t>(i)], context);
+			scanState() = nullptr;
+		}
+		std::vector<std::size_t> dead;
+		for (const ScanState &state : states) {
+			_stepped += state.stepped;
+			dead.insert(dead.end(), state.dead.begin(), state.dead.end());
+		}
+		eraseDead(dead);
+	}
+	return *this;
+}
+
+int World::getScanThreads() const noexcept {
+	return _scanThreads;
+}
+
+bool World::wasScanParallel() const noexcept {
+	return _scanParallel;
 }
 
 World &World::step(float dt, const Settings &settings) {
@@ -765,10 +986,7 @@ World &World::step(float dt, const Settings &settings) {
 	const StepContext		context = contextFor(dt, settings);
 	_timings.gravity = since(phase);
 	phase = Clock::now();
-	{
-		PROFILE_ZONE("scan");
-		for (Chunk *chunk : awakeChunksInOrder(context)) scan(*chunk, context);
-	}
+	scanAll(context, settings);
 	_timings.scan = since(phase);
 	phase = Clock::now();
 	{
@@ -851,7 +1069,7 @@ World &World::settleChunks() {
 			empty.push_back(id);
 	}
 	for (std::uint64_t id : empty) _chunks.erase(id);
-	_cache = nullptr;
+	if (!empty.empty()) _generation = nextGeneration();
 	if (_chunkLimitHit && canCreateChunk()) _chunkLimitHit = false;
 	return *this;
 }

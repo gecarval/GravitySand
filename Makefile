@@ -30,6 +30,8 @@ SRC =	./classes/core/Object.cpp			\
 		./classes/game/WorldGravity.cpp		\
 		./classes/game/GravityField.cpp		\
 		./classes/game/GpuGravity.cpp		\
+		./classes/game/GpuHeat.cpp			\
+		./classes/game/GpuTree.cpp			\
 		./classes/game/WorldIO.cpp			\
 		./classes/game/Keymap.cpp			\
 		./classes/game/ReactionTable.cpp	\
@@ -121,7 +123,7 @@ test:
 
 # GPU path checks with a headless EGL context (no window): `make gputest`.
 GPU_SRC = $(filter-out ./tests/sim_test.cpp,$(TEST_SRC)) \
-		  ./classes/game/GpuGravity.cpp ./classes/game/GLFunctions.cpp
+		  ./classes/game/GpuGravity.cpp ./classes/game/GpuHeat.cpp ./classes/game/GpuTree.cpp ./classes/game/GLFunctions.cpp
 
 gputest:
 	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) -I./tests ./tests/gpu_test.cpp $(GPU_SRC) -o gpu_test $(LIBS) -lEGL
