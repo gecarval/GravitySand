@@ -975,46 +975,69 @@ Where it goes
   under either fluid model, so the tables below get a second column.
 
 Scenarios (setup → what is measured, at the listed times)
-- [ ] **Sealed box**: 64×48, 512 Water vapour cells as a block at the
+- [x] **Sealed box**: 64×48, 512 Water vapour cells as a block at the
       bottom. At 5, 20, 60 s: gas count in each 8-row band from the top,
       mean row, and the fraction of rows that hold any gas. Run with the
       atmosphere on and off. (Today it packs against the ceiling; the M2
       test expects that.)
-- [ ] **Leak through a gap**: a 64×48 stone chamber full of vapour inside
+- [x] **Leak through a gap**: a 64×48 stone chamber full of vapour inside
       a 128×128 world, with one 1-cell hole in its ceiling. Time until 50%
       and 90% of the gas is outside the chamber (cap 120 s), and the
       count outside at 10, 30, 60 s.
-- [ ] **Mixing**: a 64×32 sealed box, Water vapour in the left half,
-      Tracer in the right half, atmosphere off. At 0, 5, 10, 20, 40 s: the
-      share of Tracer in the left half (0 = apart, 0.5 = mixed).
-- [ ] **Steam plume**: 128×128, a stone floor 4 rows thick, water 20 rows
+- [x] **Mixing**: a 64×32 sealed box, Water vapour in the left half,
+      Tracer in the right half, filling the middle 16 rows, atmosphere and
+      gravity off (with gravity both pack into one full layer, and equal
+      densities never swap). At 0, 5, 10, 20, 40 s: the share of Tracer in
+      the left half (0 = apart, 0.5 = mixed).
+- [x] **Steam plume**: 128×128, a stone floor 4 rows thick, water 20 rows
       deep on it, reactions on; the 16 floor cells in the middle get
       `addHeat` every tick. At 10, 20, 30 s: vapour and cloud count, the
       highest vapour row, and the plume's width (standard deviation of
       vapour x above the water).
-- [ ] **U-tube**: a stone U with two arms 8 cells wide and 64 tall,
+- [x] **U-tube**: a stone U with two arms 8 cells wide and 64 tall,
       joined by a channel 8 tall at the bottom; water fills the left arm to
       48 cells and the channel. At 0, 5, 10, 20, 40, 60 s: water surface
       height in each arm and their difference. (No pressure today, so the
       arms are expected not to level.)
-- [ ] **Dam break**: 200×64, a water block 40 wide and 48 tall against the
+- [x] **Dam break**: 200×64, a water block 40 wide and 48 tall against the
       left wall, nothing holding it. At 0.5, 1, 2, 4 s: the front (the
       rightmost water cell in the floor row) and its speed in cells/s.
-- [ ] **Waterfall**: 160×96, a stone ledge 40 cells long at height 48,
-      water spawned at its left end, 4 cells per tick for 10 s. At 2, 5,
-      10 s: where the falling water lands, as the mean x of water in the
-      floor row past the ledge's end, minus that end.
-- [ ] **Drop in mid-air**: a water disk of radius 10 at the top of a
+- [x] **Waterfall**: 160×96, a stone ledge 40 cells long at height 48,
+      water spawned 4 cells from its end (x 32..35, where free) every tick
+      for 10 s. At 2, 5, 10 s: the stream's reach at mid-height (mean x of
+      water in rows 62..66 past the ledge's end, minus that end) and how
+      much water got out. Spawning at the ledge's left end instead, the
+      first cells never move and block the source (being looked into).
+- [x] **Drop in mid-air**: a water disk of radius 10 at the top of a
       64×160 world. At 0.25, 0.5, 1 s: the number of 8-connected water
       clusters, the largest cluster's share of the water, and the disk's
       width.
-- [ ] **Lava meets water**: 160×64, lava 20 deep in the left half, water
+- [x] **Lava meets water**: 160×64, lava 20 deep in the left half, water
       20 deep in the right half, nothing between them; reactions and heat
       on. At 2, 5, 10 s: stone formed, vapour formed, and how far the lava
       front has moved.
-- [ ] Record each scenario's numbers in a "Baseline (rules)" table here,
+- [x] Record each scenario's numbers in a "Baseline (rules)" table here,
       plus `make scenarios`' ms per tick, so a slowdown from M10 shows too.
-- [ ] README: one line for `make scenarios`.
+
+**Baseline (rules), 2026-12-19** (`make scenarios`; t in seconds):
+
+| Scenario | Numbers | ms/tick |
+|---|---|---|
+| Sealed box, atmosphere | 8-row bands from the top at 60 s: 23, 346, 143, 0, 0, 0; mean row 13.0; gas in 27% of rows (settles in its band by 5 s) | 0.09 |
+| Sealed box, no atmosphere | at 60 s: 512, 0, 0, 0, 0, 0; mean row 3.5; 17% of rows (packed at the ceiling) | 0.03 |
+| Leak through a gap | outside at 10 / 30 / 60 s: 287 / 878 / 1775 of 2852; 50% out at 48.3 s, 90% at 86.8 s | 0.56 |
+| Mixing | Tracer share on the left at 5 / 10 / 20 / 40 s: 0.066 / 0.119 / 0.180 / 0.223 (0.5 = mixed) | 0.12 |
+| Steam plume | at 10 / 20 / 30 s: vapour 205 / 230 / 439, cloud 126 / 414 / 486, highest row 66 / 64 / 35, width sd 19.6 / 22.0 / 20.9 | 0.67 |
+| U-tube | difference 48.0 cells at every sample to 60 s: the arms never level | 0.04 |
+| Dam break | front at 0.5 / 1 / 2 / 4 s: 72 / 90 / 112 / 135 (speed 66 / 36 / 22 / 11.5 cells/s) | 0.47 |
+| Waterfall | reach at 2 / 5 / 10 s: 1.3 / 2.8 / 3.3 cells (falls straight down); water out 48 / 113 / 226 (the source manages ~23 cells/s of 240) | 0.10 |
+| Drop in mid-air | at 0.25 / 0.5 / 1 s: 23 / 32 / 39 clusters, largest 63% / 52% / 22%, width 38 / 44 / 51 (the disk was 20) | 0.12 |
+| Lava meets water | at 2 / 5 / 10 s: stone 55 / 71 / 86, vapour 145 / 197 / 208, lava front +0 / +1 / −2 (lava doesn't advance) | 0.72 |
+
+No particle was lost or doubled in any scenario (water total constant in
+the plume). The numbers are deterministic (two runs identical); ms per
+tick is from a quiet machine, 4 threads.
+- [x] README: one line for `make scenarios`.
 
 **Before starting** (from the M8.5 handoff): `make test SAN=1` passes on
 the current code; the atlas renderer and the frame-pacing change still

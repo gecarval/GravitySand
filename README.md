@@ -63,6 +63,9 @@ make test         # headless simulation tests (grid, materials, heat, reactions,
 make test SAN=1   # the same under ASan/UBSan (slow)
 make gputest      # GPU gravity against the CPU, headless EGL context, no window
 make bench        # gravity benchmark, CPU vs GPU (table below)
+make scenes       # n-body performance scenes, ms per tick by phase
+make profile      # the same scenes under callgrind, top functions
+make scenarios    # gas and liquid baselines as numbers (docs/ROADMAP.md, M9)
 ```
 
 ## Profiling

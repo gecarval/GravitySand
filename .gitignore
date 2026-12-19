@@ -16,3 +16,4 @@ saves/
 sim_test_world.gsnd
 scenes
 callgrind.*.out
+scenarios

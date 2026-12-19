@@ -164,3 +164,11 @@ profile:
 	done
 
 .PHONY: scenes profile
+
+# M9 baseline scenarios (gas and liquid behaviour as numbers):
+# `make scenarios`, or `./scenarios rules <name>` for one.
+scenarios:
+	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) ./tests/scenarios.cpp $(filter-out ./tests/sim_test.cpp,$(TEST_SRC)) -o scenarios $(LIBS)
+	./scenarios
+
+.PHONY: scenarios
