@@ -1,0 +1,223 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>GravitySand Tick Profile</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,600&display=swap">
+<style>
+/* Layout: one reading column of findings, charts full column width, tables scroll in place. */
+:root {
+  --page: #f7f7f4; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #7a7973;
+  --grid: #e1e0d9; --axis: #c3c2b7; --accent: #2a78d6;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #b9b8b0;
+  --bar: #2a78d6; --bar-soft: #9ec5f4;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-body: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --page: #0f0f0e; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9a998f;
+  --grid: #2c2c2a; --axis: #383835; --accent: #3987e5;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #5c5b55;
+  --bar: #3987e5; --bar-soft: #1c5cab; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --page: #0f0f0e; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9a998f;
+  --grid: #2c2c2a; --axis: #383835; --accent: #3987e5;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #5c5b55;
+  --bar: #3987e5; --bar-soft: #1c5cab; color-scheme: dark }
+body { background: var(--page); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 920px; margin: 0 auto; padding-block: 40px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 40px; }
+header { display: grid; gap: 10px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(28px, 5vw, 40px); line-height: 1.1; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-weight: 600; font-size: 22px; margin: 0; text-wrap: balance; }
+h3 { font-size: 15px; font-weight: 600; margin: 0; }
+p { margin: 0; max-width: 68ch; color: var(--ink-2); }
+section { display: grid; gap: 16px; min-width: 0; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 20px; font-family: var(--font-mono); font-size: 12.5px; color: var(--ink-2); }
+.panel { background: var(--surface); border: 1px solid var(--grid); border-radius: 6px; padding: 16px; min-width: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+svg text { font-family: var(--font-body); }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tabs button { font: inherit; font-size: 13.5px; padding: 6px 12px; border-radius: 4px; border: 1px solid var(--axis); background: transparent; color: var(--ink-2); cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--page); border-color: var(--ink); }
+.tabs button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+td.fn { font-family: var(--font-mono); font-size: 12.5px; }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 13.5px; }
+.findings { display: grid; gap: 12px; }
+.finding { display: grid; grid-template-columns: 72px 1fr; gap: 14px; align-items: baseline; padding-block: 12px; border-top: 1px solid var(--grid); }
+.finding .share { font-family: var(--font-mono); font-size: 22px; font-weight: 500; color: var(--ink); }
+.finding .share small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; letter-spacing: .03em; }
+.finding div { min-width: 0; }
+.finding p + p { margin-top: 4px; }
+code { font-family: var(--font-mono); font-size: .92em; }
+.fix { color: var(--ink); }
+.targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.target { border-left: 3px solid var(--axis); padding: 4px 0 4px 12px; }
+.target b { display: block; font-family: var(--font-mono); font-size: 20px; font-weight: 500; }
+.target span { color: var(--muted); font-size: 13px; }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--page); font-size: 12.5px; padding: 6px 9px; border-radius: 4px; line-height: 1.4; max-width: 260px; z-index: 5; }
+@media (max-width: 520px) { .finding { grid-template-columns: 1fr; gap: 4px; } }
+@media (prefers-reduced-motion: no-preference) { rect.m { transition: opacity .12s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">GravitySand · n-body performance · 19 Dec 2026</div>
+    <h1>Where a GravitySand tick goes</h1>
+    <p>Profiled before M9 because n-body worlds with many particles drop to a low frame rate, gases included. The wall-clock phase times come from the game's own timers. The function breakdown comes from callgrind instruction counts.</p>
+    <div class="meta"><span>4 threads · RTX 3050</span><span>dt = 1/60 s</span><span>50 ticks after 10 warm-up</span><span>branch feat/falling-sand-engine @ a221f7c</span></div>
+  </header>
+
+  <section>
+    <h2>Milliseconds per tick, by phase</h2>
+    <p>At 60 fps a tick has 16.7 ms, and the renderer needs some of that too. Solids and the mixed scene pass that budget well before 100k particles.</p>
+    <div class="panel">
+      <div class="legend" id="phaseLegend"></div>
+      <div class="scroll"><svg id="phaseChart" role="img" aria-label="Stacked bars of milliseconds per tick by phase for each scene and particle count"></svg></div>
+    </div>
+    <details><summary>Table view</summary><div class="scroll"><table id="phaseTable"></table></div></details>
+    <p>Each size is one run, so expect a few ms of noise. Solids at 176k measured slower in the scan than at 396k.</p>
+  </section>
+
+  <section>
+    <h2>What the instructions are spent on</h2>
+    <p>Callgrind, single-threaded, at 44k (solids), 48k (mixed) and 52k (gas) particles, over 40 ticks. Shares are of <code>World::step</code>, so world setup is left out. "Inclusive" counts everything a function calls; "self" counts only its own code.</p>
+    <div class="tabs" role="tablist" id="sceneTabs"></div>
+    <div class="panel">
+      <h3 id="incTitle">Inclusive share of a tick</h3>
+      <div class="scroll"><svg id="incChart" role="img" aria-label="Inclusive share of a tick per function"></svg></div>
+    </div>
+    <div class="panel">
+      <h3>Self share: the functions doing the work</h3>
+      <div class="scroll"><svg id="selfChart" role="img" aria-label="Self share of a tick per function"></svg></div>
+    </div>
+    <details><summary>Table view (all functions)</summary><div class="scroll"><table id="fnTable"></table></div></details>
+  </section>
+
+  <section>
+    <h2>The six findings</h2>
+    <p>Each finding is a task in the new milestone, M8.5: Performance, in <code>docs/ROADMAP.md</code>. The numbers are inclusive shares of a tick (solids / mixed / gas).</p>
+    <div class="findings">
+      <div class="finding"><div class="share">34%<small>solids</small></div><div><h3>Field evaluation repeats every tick</h3><p>Every awake chunk re-evaluates all its 4×4-cell blocks against the Barnes–Hut tree (<code>GravityField::at</code>), and a moving body keeps all its chunks awake.</p><p class="fix">Fix: refresh on the stagger unless the block masses changed, and move a body's cached field with the body.</p></div></div>
+      <div class="finding"><div class="share">13–21%<small>all scenes</small></div><div><h3>Each particle looks up its gravity from scratch</h3><p><code>sampleField</code> does four hashed chunk lookups and a bilinear blend, then <code>gravityFrom</code> calls <code>hypot</code> and <code>sqrt</code>, and <code>chooseDown</code> often calls <code>atan2</code>.</p><p class="fix">Fix: store each block's finished pull once per tick, pass the chunk pointer down from the scan, and compare sectors with a dot product.</p></div></div>
+      <div class="finding"><div class="share">13%<small>solids</small></div><div><h3>Body labelling walks 24 neighbours through slow lookups</h3><p><code>labelBodies</code> runs only every 10 ticks but still costs this much. Each neighbour goes through <code>edges()</code> and <code>findChunk</code>, and <code>gatherBodies</code> walks every particle every tick. At 400k particles the bodies phase takes 31 ms.</p><p class="fix">Fix: read cells directly inside a chunk, skip relabelling when nothing changed, and keep the member lists from labelling.</p></div></div>
+      <div class="finding"><div class="share">13 / 12 / 38%</div><div><h3>Heat runs over regions with nothing to diffuse</h3><p>A vapour cloud at one temperature still costs 38% of a tick in <code>diffuseHeat</code>.</p><p class="fix">Fix: skip blocks whose neighbours are all within the quiet threshold, and find out what keeps that cloud's heat awake.</p></div></div>
+      <div class="finding"><div class="share">39%<small>mixed</small></div><div><h3>Gases never sleep, and every move wakes nine cells</h3><p><code>Gas::step</code> goes through <code>tryMove</code>, <code>place</code>, <code>unplace</code> and <code>wakeAround</code>, which does nine chunk lookups per move. <code>wakeAround</code> is the top self cost in the mixed scene.</p><p class="fix">Fix: same-chunk fast paths, and let gas surrounded by the same gas sleep when its random walk goes nowhere.</p></div></div>
+      <div class="finding"><div class="share">9%<small>gas</small></div><div><h3>Block masses are summed again every tick</h3><p><code>aggregateMass</code> recomputes every awake chunk's block masses for the tree.</p><p class="fix">Fix: update them as particles are placed and removed.</p></div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Targets for M8.5</h2>
+    <p>Measured at 400k particles on 4 threads with the same scenes, so before and after compare directly. <code>make test</code>, <code>make gputest</code> and the momentum tests must stay green.</p>
+    <div class="targets">
+      <div class="target"><b>64 → ≤ 16 ms</b><span>solids, 396k particles</span></div>
+      <div class="target"><b>106 → ≤ 25 ms</b><span>mixed, 435k particles</span></div>
+      <div class="target"><b>29 → ≤ 10 ms</b><span>gas, 464k particles</span></div>
+    </div>
+  </section>
+</div>
+<div id="tip" hidden></div>
+
+<script>
+const DATA = {"wall":[{"scene":"solids","particles":15812,"bodies":3,"awake":11,"total":4.62,"gravity":1.48,"bodiesMs":1.11,"scan":1.49,"heat":0.53,"reactions":0.0,"settle":0.0},{"scene":"solids","particles":63340,"bodies":3,"awake":20,"total":15.45,"gravity":3.39,"bodiesMs":4.71,"scan":5.44,"heat":1.91,"reactions":0.0,"settle":0.01},{"scene":"solids","particles":175944,"bodies":3,"awake":34,"total":53.57,"gravity":12.53,"bodiesMs":14.84,"scan":18.26,"heat":7.91,"reactions":0.0,"settle":0.04},{"scene":"solids","particles":395876,"bodies":3,"awake":43,"total":64.16,"gravity":15.9,"bodiesMs":30.8,"scan":13.78,"heat":3.61,"reactions":0.0,"settle":0.08},{"scene":"mixed","particles":17428,"bodies":2,"awake":19,"total":10.54,"gravity":1.19,"bodiesMs":0.7,"scan":6.9,"heat":1.75,"reactions":0.0,"settle":0.0},{"scene":"mixed","particles":69652,"bodies":2,"awake":48,"total":19.16,"gravity":2.56,"bodiesMs":2.63,"scan":11.94,"heat":2.02,"reactions":0.0,"settle":0.01},{"scene":"mixed","particles":193536,"bodies":2,"awake":89,"total":41.55,"gravity":5.93,"bodiesMs":7.56,"scan":23.31,"heat":4.71,"reactions":0.0,"settle":0.04},{"scene":"mixed","particles":435428,"bodies":2,"awake":150,"total":105.9,"gravity":15.47,"bodiesMs":18.22,"scan":58.96,"heat":13.14,"reactions":0.0,"settle":0.11},{"scene":"gas","particles":18536,"bodies":0,"awake":32,"total":2.23,"gravity":0.65,"bodiesMs":0.08,"scan":0.94,"heat":0.56,"reactions":0.0,"settle":0.0},{"scene":"gas","particles":74212,"bodies":0,"awake":82,"total":6.06,"gravity":1.84,"bodiesMs":0.34,"scan":2.05,"heat":1.81,"reactions":0.0,"settle":0.01},{"scene":"gas","particles":206128,"bodies":0,"awake":142,"total":14.79,"gravity":4.28,"bodiesMs":1.15,"scan":3.71,"heat":5.6,"reactions":0.0,"settle":0.05},{"scene":"gas","particles":463752,"bodies":0,"awake":219,"total":28.92,"gravity":7.05,"bodiesMs":2.9,"scan":6.32,"heat":12.51,"reactions":0.0,"settle":0.14}],"scenes":{"solids":{"stepInstructions":4628324201,"rows":[{"fn":"World::prepareGravity","inclusive":38.64,"self":0.25},{"fn":"World::evaluateFields","inclusive":33.62,"self":0.07},{"fn":"GravityField::at","inclusive":33.36,"self":25.97},{"fn":"World::scanAll","inclusive":31.09,"self":0.0},{"fn":"World::applyGravity","inclusive":13.36,"self":0.52},{"fn":"World::localGravity","inclusive":13.52,"self":0.89},{"fn":"World::sampleField","inclusive":6.59,"self":3.47},{"fn":"World::updateBodies","inclusive":17.2,"self":0.0},{"fn":"World::labelBodies","inclusive":13.2,"self":4.84},{"fn":"World::gatherBodies","inclusive":3.77,"self":3.38},{"fn":"World::diffuseHeat","inclusive":13.07,"self":0.0},{"fn":"Solid::step","inclusive":10.59,"self":0.54},{"fn":"Liquid::step","inclusive":2.11,"self":0.07},{"fn":"World::tryMove","inclusive":6.51,"self":1.02},{"fn":"World::edges","inclusive":8.57,"self":8.31},{"fn":"World::findChunk","inclusive":3.25,"self":3.25},{"fn":"World::aggregateMass","inclusive":2.1,"self":1.97},{"fn":"World::findSurfacePotential","inclusive":1.7,"self":1.03},{"fn":"World::takeSnapshots","inclusive":1.18,"self":1.16},{"fn":"World::chooseDown","inclusive":2.48,"self":0.67},{"fn":"hypotf","inclusive":8.21,"self":8.21},{"fn":"atan2f","inclusive":2.92,"self":2.92},{"fn":"World::travel","inclusive":4.64,"self":1.89},{"fn":"World::displace","inclusive":2.51,"self":1.98},{"fn":"Substance::slideDiagonally","inclusive":5.24,"self":0.53},{"fn":"World::resolve","inclusive":4.7,"self":1.71},{"fn":"World::blockField","inclusive":3.12,"self":2.32},{"fn":"World::gravityFrom","inclusive":3.38,"self":1.3}],"topSelf":[{"fn":"GravityField::at","self":25.97},{"fn":"World::diffuseHeat [omp]","self":10.02},{"fn":"World::edges","self":8.31},{"fn":"hypotf","self":8.21},{"fn":"World::labelBodies","self":4.84},{"fn":"World::sampleField","self":3.47},{"fn":"World::gatherBodies","self":3.38},{"fn":"World::findChunk","self":3.25},{"fn":"atan2f","self":2.92},{"fn":"World::scan","self":2.76},{"fn":"World::blockField","self":2.32},{"fn":"World::displace","self":1.98},{"fn":"World::aggregateMass","self":1.97},{"fn":"World::travel","self":1.89}]},"mixed":{"stepInstructions":6398389410,"rows":[{"fn":"World::prepareGravity","inclusive":15.33,"self":0.16},{"fn":"World::evaluateFields","inclusive":11.56,"self":0.0},{"fn":"GravityField::at","inclusive":11.34,"self":8.88},{"fn":"World::scanAll","inclusive":65.49,"self":0.0},{"fn":"World::applyGravity","inclusive":20.33,"self":0.79},{"fn":"World::localGravity","inclusive":22.69,"self":1.43},{"fn":"World::sampleField","inclusive":11.28,"self":5.91},{"fn":"World::updateBodies","inclusive":6.81,"self":0.0},{"fn":"World::labelBodies","inclusive":5.14,"self":1.96},{"fn":"World::gatherBodies","inclusive":1.61,"self":1.47},{"fn":"World::diffuseHeat","inclusive":12.36,"self":0.0},{"fn":"Gas::step","inclusive":39.05,"self":1.75},{"fn":"Solid::step","inclusive":1.94,"self":0.1},{"fn":"World::tryMove","inclusive":28.04,"self":2.43},{"fn":"World::wakeAround","inclusive":12.59,"self":8.98},{"fn":"World::edges","inclusive":6.89,"self":6.68},{"fn":"World::findChunk","inclusive":7.6,"self":7.6},{"fn":"World::aggregateMass","inclusive":2.18,"self":2.04},{"fn":"World::findSurfacePotential","inclusive":1.06,"self":0.71},{"fn":"World::takeSnapshots","inclusive":1.05,"self":1.03},{"fn":"World::chooseDown","inclusive":4.15,"self":1.12},{"fn":"hypotf","inclusive":3.21,"self":3.21},{"fn":"atan2f","inclusive":4.88,"self":4.88},{"fn":"World::travel","inclusive":4.85,"self":3.56},{"fn":"World::displace","inclusive":4.7,"self":3.8},{"fn":"Substance::spread","inclusive":14.01,"self":0.77},{"fn":"Substance::slideDiagonally","inclusive":10.68,"self":0.82},{"fn":"World::resolve","inclusive":8.77,"self":3.2},{"fn":"World::place","inclusive":7.73,"self":0.61},{"fn":"World::unplace","inclusive":6.84,"self":0.55},{"fn":"World::blockField","inclusive":5.36,"self":4.01},{"fn":"World::gravityFrom","inclusive":5.71,"self":2.2}],"topSelf":[{"fn":"World::wakeAround","self":8.98},{"fn":"GravityField::at","self":8.88},{"fn":"World::findChunk","self":7.6},{"fn":"World::diffuseHeat [omp]","self":7.42},{"fn":"World::edges","self":6.68},{"fn":"World::sampleField","self":5.91},{"fn":"atan2f","self":4.88},{"fn":"World::blockField","self":4.01},{"fn":"World::displace","self":3.8},{"fn":"World::travel","self":3.56},{"fn":"hypotf","self":3.21},{"fn":"World::resolve","self":3.2},{"fn":"World::scan","self":2.83},{"fn":"World::tryMove","self":2.43}]},"gas":{"stepInstructions":2470639837,"rows":[{"fn":"World::prepareGravity","inclusive":13.31,"self":0.34},{"fn":"World::evaluateFields","inclusive":1.26,"self":0.23},{"fn":"World::scanAll","inclusive":47.05,"self":0.0},{"fn":"World::applyGravity","inclusive":20.59,"self":1.21},{"fn":"World::localGravity","inclusive":23.31,"self":2.05},{"fn":"World::sampleField","inclusive":18.02,"self":9.44},{"fn":"World::updateBodies","inclusive":1.82,"self":0.0},{"fn":"World::gatherBodies","inclusive":1.0,"self":1.0},{"fn":"World::diffuseHeat","inclusive":37.79,"self":0.0},{"fn":"Gas::step","inclusive":11.23,"self":1.86},{"fn":"World::tryMove","inclusive":4.19,"self":0.64},{"fn":"World::wakeAround","inclusive":2.05,"self":1.45},{"fn":"World::edges","inclusive":1.44,"self":1.4},{"fn":"World::findChunk","inclusive":3.37,"self":3.37},{"fn":"World::aggregateMass","inclusive":9.4,"self":8.79},{"fn":"World::findSurfacePotential","inclusive":2.3,"self":1.74},{"fn":"World::takeSnapshots","inclusive":4.02,"self":3.97},{"fn":"hypotf","inclusive":1.31,"self":1.31},{"fn":"World::travel","inclusive":3.69,"self":3.69},{"fn":"World::resolve","inclusive":2.83,"self":1.0},{"fn":"World::place","inclusive":1.75,"self":0.14},{"fn":"World::blockField","inclusive":8.58,"self":6.43},{"fn":"World::gravityFrom","inclusive":3.17,"self":2.41}],"topSelf":[{"fn":"World::diffuseHeat [omp]","self":27.42},{"fn":"World::scan","self":10.93},{"fn":"World::sampleField","self":9.44},{"fn":"World::aggregateMass","self":8.79},{"fn":"World::blockField","self":6.43},{"fn":"World::takeSnapshots","self":3.97},{"fn":"World::travel","self":3.69},{"fn":"World::findChunk","self":3.37},{"fn":"World::diffuseHeat [omp]","self":3.26},{"fn":"World::gravityFrom","self":2.41},{"fn":"World::diffuseHeat [omp]","self":2.18},{"fn":"World::localGravity","self":2.05},{"fn":"Gas::step","self":1.86},{"fn":"World::findSurfacePotential","self":1.74}]}}};
+const NS = "http://www.w3.org/2000/svg";
+const tip = document.getElementById("tip");
+const PHASES = [["gravity", "Gravity field", "--s1"], ["bodiesMs", "Bodies", "--s2"], ["scan", "Particle scan", "--s3"], ["heat", "Heat", "--s4"], ["other", "Other", "--s5"]];
+const SCENES = { solids: "Solids", mixed: "Mixed (planet + vapour)", gas: "Gas only" };
+const fmtK = n => n >= 1000 ? Math.round(n / 1000) + "k" : String(n);
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function showTip(evt, html) { tip.innerHTML = html; tip.hidden = false; const x = Math.min(evt.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (evt.clientY + 14) + "px"; }
+function hideTip() { tip.hidden = true; }
+function niceMax(v) { const steps = [5, 10, 20, 25, 50, 100, 200]; const step = steps.find(s => v / s <= 6) || 200; return [Math.ceil(v / step) * step, step]; }
+
+// Phase chart: one row per run, grouped by scene.
+(function phaseChart() {
+  const rows = DATA.wall.map(r => ({ ...r, other: Math.max(0, r.total - r.gravity - r.bodiesMs - r.scan - r.heat - r.reactions - r.settle) + r.reactions + r.settle }));
+  document.getElementById("phaseLegend").innerHTML = PHASES.map(p => `<span><i style="background:var(${p[2]})"></i>${p[1]}</span>`).join("");
+  const svg = document.getElementById("phaseChart");
+  const W = 860, left = 150, right = 56, rowH = 22, gap = 6, groupGap = 22, top = 8;
+  const maxV = Math.max(...rows.map(r => r.total)); const [axisMax, step] = niceMax(maxV);
+  const x = v => left + (W - left - right) * v / axisMax;
+  let y = top; const placed = [];
+  let last = null;
+  for (const r of rows) { if (last && last !== r.scene) y += groupGap; if (last !== r.scene) { placed.push({ head: r.scene, y }); y += 18; } placed.push({ r, y }); y += rowH + gap; last = r.scene; }
+  const H = y + 28;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.width = "100%"; svg.style.minWidth = "560px";
+  for (let v = 0; v <= axisMax; v += step) {
+    el("line", { x1: x(v), x2: x(v), y1: top, y2: H - 24, stroke: "var(--grid)", "stroke-width": 1 }, svg);
+    el("text", { x: x(v), y: H - 8, "text-anchor": "middle", "font-size": 12, fill: "var(--muted)" }, svg).textContent = v + (v === axisMax ? " ms" : "");
+  }
+  const budget = 16.7;
+  el("line", { x1: x(budget), x2: x(budget), y1: top, y2: H - 24, stroke: "var(--ink-2)", "stroke-width": 1.5, "stroke-dasharray": "4 3" }, svg);
+  el("text", { x: x(budget) + 4, y: top + 10, "font-size": 11.5, fill: "var(--ink-2)" }, svg).textContent = "60 fps budget";
+  for (const p of placed) {
+    if (p.head) { el("text", { x: 0, y: p.y + 12, "font-size": 13, "font-weight": 600, fill: "var(--ink)" }, svg).textContent = SCENES[p.head]; continue; }
+    const r = p.r;
+    el("text", { x: left - 10, y: p.y + rowH / 2 + 4, "text-anchor": "end", "font-size": 12.5, fill: "var(--ink-2)", class: "num" }, svg).textContent = fmtK(r.particles) + " particles";
+    let acc = 0;
+    PHASES.forEach(([key, label, color], i) => {
+      const v = r[key]; if (v <= 0) return;
+      const x0 = x(acc), x1 = x(acc + v); acc += v;
+      const w = Math.max(0, x1 - x0 - (i < PHASES.length - 1 ? 2 : 0));
+      if (w < 0.5) return;
+      const rect = el("rect", { x: x0, y: p.y, width: w, height: rowH, rx: 3, fill: `var(${color})`, class: "m" }, svg);
+      const hit = el("rect", { x: x0, y: p.y - 3, width: Math.max(w, 6), height: rowH + 6, fill: "transparent" }, svg);
+      hit.addEventListener("mousemove", e => { rect.style.opacity = .8; showTip(e, `<b>${SCENES[r.scene]}, ${fmtK(r.particles)}</b><br>${label}: ${v.toFixed(2)} ms (${Math.round(100 * v / r.total)}%)<br>Tick total: ${r.total.toFixed(1)} ms`); });
+      hit.addEventListener("mouseleave", () => { rect.style.opacity = 1; hideTip(); });
+    });
+    el("text", { x: x(r.total) + 6, y: p.y + rowH / 2 + 4, "font-size": 12.5, fill: "var(--ink)", class: "num" }, svg).textContent = r.total.toFixed(1);
+  }
+  const t = document.getElementById("phaseTable");
+  t.innerHTML = `<tr><th>Scene</th><th>Particles</th><th>Bodies</th><th>Awake chunks</th><th>Gravity</th><th>Bodies</th><th>Scan</th><th>Heat</th><th>Other</th><th>Total ms</th></tr>` +
+    rows.map(r => `<tr><td>${SCENES[r.scene]}</td><td class="num">${r.particles.toLocaleString("en")}</td><td class="num">${r.bodies}</td><td class="num">${r.awake}</td><td class="num">${r.gravity.toFixed(2)}</td><td class="num">${r.bodiesMs.toFixed(2)}</td><td class="num">${r.scan.toFixed(2)}</td><td class="num">${r.heat.toFixed(2)}</td><td class="num">${r.other.toFixed(2)}</td><td class="num">${r.total.toFixed(2)}</td></tr>`).join("");
+})();
+
+// Function charts.
+function barChart(svg, items, key, color, label) {
+  svg.innerHTML = "";
+  const W = 860, left = 250, right = 60, rowH = 16, gap = 7, top = 4;
+  const maxV = Math.max(...items.map(i => i[key])); const [axisMax, step] = niceMax(maxV);
+  const x = v => left + (W - left - right) * v / axisMax;
+  const H = top + items.length * (rowH + gap) + 24;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.width = "100%"; svg.style.minWidth = "560px";
+  for (let v = 0; v <= axisMax; v += step) {
+    el("line", { x1: x(v), x2: x(v), y1: top, y2: H - 22, stroke: "var(--grid)", "stroke-width": 1 }, svg);
+    el("text", { x: x(v), y: H - 6, "text-anchor": "middle", "font-size": 12, fill: "var(--muted)" }, svg).textContent = v + "%";
+  }
+  items.forEach((it, i) => {
+    const y = top + i * (rowH + gap);
+    el("text", { x: left - 10, y: y + rowH / 2 + 4, "text-anchor": "end", "font-size": 12, fill: "var(--ink-2)", "font-family": "IBM Plex Mono, ui-monospace, monospace" }, svg).textContent = it.fn;
+    const w = Math.max(1, x(it[key]) - left);
+    const rect = el("rect", { x: left, y, width: w, height: rowH, rx: 3, fill: color, class: "m" }, svg);
+    const hit = el("rect", { x: 0, y: y - 3, width: W, height: rowH + 6, fill: "transparent" }, svg);
+    hit.addEventListener("mousemove", e => { rect.style.opacity = .8; showTip(e, `<b>${it.fn}</b><br>${label}: ${it[key].toFixed(2)}% of a tick` + (it.self !== undefined && key === "inclusive" ? `<br>Self: ${it.self.toFixed(2)}%` : "")); });
+    hit.addEventListener("mouseleave", () => { rect.style.opacity = 1; hideTip(); });
+    el("text", { x: left + w + 6, y: y + rowH / 2 + 4, "font-size": 12, fill: "var(--ink)", class: "num" }, svg).textContent = it[key].toFixed(1) + "%";
+  });
+}
+function mergeSelf(list) { const m = new Map(); for (const t of list) m.set(t.fn, (m.get(t.fn) || 0) + t.self); return [...m].map(([fn, self]) => ({ fn, self })).sort((a, b) => b.self - a.self).slice(0, 12); }
+function showScene(scene) {
+  const s = DATA.scenes[scene];
+  document.querySelectorAll("#sceneTabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.scene === scene ? "true" : "false"));
+  const inc = s.rows.filter(r => r.fn !== "World::scanAll" || true).slice().sort((a, b) => b.inclusive - a.inclusive).slice(0, 16);
+  document.getElementById("incTitle").textContent = `Inclusive share of a tick: ${SCENES[scene]}, ${(s.stepInstructions / 1e9).toFixed(2)} billion instructions in World::step`;
+  barChart(document.getElementById("incChart"), inc, "inclusive", "var(--bar)", "Inclusive");
+  barChart(document.getElementById("selfChart"), mergeSelf(s.topSelf), "self", "var(--bar-soft)", "Self");
+  const t = document.getElementById("fnTable");
+  t.innerHTML = `<tr><th>Function</th><th>Inclusive %</th><th>Self %</th></tr>` + s.rows.slice().sort((a, b) => b.inclusive - a.inclusive).map(r => `<tr><td class="fn">${r.fn}</td><td class="num">${r.inclusive.toFixed(2)}</td><td class="num">${r.self.toFixed(2)}</td></tr>`).join("");
+}
+const tabs = document.getElementById("sceneTabs");
+for (const k of Object.keys(SCENES)) { const b = document.createElement("button"); b.type = "button"; b.role = "tab"; b.id = "tab-" + k; b.dataset.scene = k; b.textContent = SCENES[k]; b.addEventListener("click", () => showScene(k)); tabs.appendChild(b); }
+showScene("solids");
+</script>
+
+</body></html>

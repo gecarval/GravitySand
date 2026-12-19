@@ -825,6 +825,75 @@ motion off, since it tests the gas.
   start from rest.
 - In a Wrap world a body crossing the edge has a split centre of mass.
 
+## M8.5: Performance
+
+Goal: n-body worlds with many particles (solids, liquids and gases) run at
+60 fps on the dev machine (4 cores, RTX 3050) before M9 adds more work per
+particle.
+
+Full report with charts: `docs/profiles/2026-12-19-tick-profile.html`.
+
+Measured 2026-12-19 (headless, 4 threads, ms per tick averaged over 50
+ticks after 10 warm-up ticks; callgrind single-threaded at 44–52k
+particles, as a share of `World::step`). Three scenes: **solids** (stone
+planet, sand moon, water drop), **mixed** (stone planet, water-vapour
+cloud, sand moon), **gas** (two vapour clouds, no bodies).
+
+| Scene, particles | total | gravity | bodies | scan | heat |
+|---|---|---|---|---|---|
+| solids 396k | 64.2 | 15.9 | 30.8 | 13.8 | 3.6 |
+| mixed 435k | 105.9 | 15.5 | 18.2 | 59.0 | 13.1 |
+| gas 464k | 28.9 | 7.1 | 2.9 | 6.3 | 12.5 |
+
+Where the instructions go (inclusive share of a tick):
+- Field evaluation (`evaluateFields` → `GravityField::at`): 34% solids,
+  12% mixed. Every awake chunk re-evaluates all its blocks every tick, and
+  a moving body keeps all its chunks awake.
+- Per-particle gravity (`applyGravity` → `sampleField`, `gravityFrom`,
+  `chooseDown`): 13% solids, 20% mixed, 21% gas. Four hashed chunk lookups,
+  a bilinear blend, `hypot`, `sqrt` and often `atan2` per particle per tick.
+- Body labelling (`labelBodies`): 13% solids though it runs every 10 ticks;
+  24 neighbours per particle, each through `edges()` and `findChunk`.
+  `gatherBodies` walks every particle every tick (3–4%).
+- Heat (`diffuseHeat`): 13% solids, 12% mixed, 38% gas.
+- Gas movement (`Gas::step` → `tryMove`, `place`/`unplace`, `wakeAround`):
+  39% mixed. Gases never sleep, and every move wakes 9 cells through 9
+  chunk lookups.
+- Block masses (`aggregateMass`): 9% gas, summed again every tick for
+  awake chunks.
+
+Tasks
+- [ ] Tooling: `make profile` runs the three scenes under callgrind and
+      prints the top functions; `make bench` gains the scenes at 60k, 175k
+      and 400k particles with a per-phase table. Optional: build
+      `tracy-capture` for timelines of the threaded phases.
+- [ ] Field: re-evaluate an awake chunk's blocks on the stagger unless its
+      block masses changed by more than a threshold; a body's shift moves
+      its cached field with it instead of waking every chunk.
+- [ ] Per-particle gravity: after field evaluation, store each block's
+      finished pull (strength, up vector, sector, height terms) so a
+      particle does one lookup and a blend; the chunk pointer comes from
+      the scan, not a hash; `chooseDown` compares against the sector's
+      vector instead of calling `atan2`.
+- [ ] Bodies: label inside a chunk with direct cell reads and only cross
+      to neighbour chunks at the edges; skip relabelling when no chunk
+      changed; keep `_members` from labelling instead of a full pass every
+      tick.
+- [ ] Heat: skip blocks whose neighbours are all within `_heatQuiet` of
+      them; find out why a vapour cloud at one temperature keeps heat
+      awake.
+- [ ] Gases: same-chunk fast paths in `wakeAround`, `resolve`, `place` and
+      `unplace`; let gas inside gas of the same density sleep after N
+      ticks without net movement (random walks that go nowhere).
+- [ ] Block masses: update them on `place` / `unplace` instead of summing
+      awake chunks every tick.
+- [ ] Each change keeps `make test` (thread determinism included),
+      `make gputest` and the momentum tests green, and records its before
+      and after numbers here.
+
+**Targets** (400k particles, 4 threads): solids ≤ 16 ms per tick, mixed
+≤ 25 ms, gas ≤ 10 ms.
+
 ## M9: Baseline scenarios
 
 Goal: numbers for how gases and liquids behave now, so M10–M12 can show what
