@@ -62,6 +62,16 @@ class Settings : public Object {
 		float bandThickness = 12.0f;
 	};
 
+	struct Thermal {
+		bool  enabled = true;
+		float rate = 5.0f;
+		float airConductivity = 0.002f;
+		float ambient = 20.0f;
+		float lapseRate = 0.25f;
+		bool  latentHeat = true;
+		bool  reactions = true;
+	};
+
 	enum class RenderMode : std::size_t {
 		Material,
 		Temperature,
@@ -76,17 +86,22 @@ class Settings : public Object {
 		float uiScale = 1.0f;
 		bool  worldBorder = true;
 		bool  chunkBorders = false;
+		bool  reactionFlash = true;
 	};
 
 	enum class BrushShape : std::size_t { Circle, Square };
+	enum class BrushTool : std::size_t { Paint, Heat, Cool };
 
 	struct Brush {
+		std::size_t tool = 0;
 		float		radius = 4.0f;
 		std::size_t shape = 0;
 		float		density = 0.5f;
 		bool		replace = false;
+		float		heatRate = 500.0f;
 
 		BrushShape getShape() const noexcept;
+		BrushTool  getTool() const noexcept;
 	};
 
 	struct Debug {
@@ -139,6 +154,7 @@ class Settings : public Object {
 	World	world;
 	Gravity	   gravity;
 	Atmosphere atmosphere;
+	Thermal	   thermal;
 	Render	   render;
 	Brush	brush;
 	Debug	debug;

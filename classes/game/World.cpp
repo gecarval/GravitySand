@@ -10,16 +10,23 @@
 
 static const raylib::Color worldColor(8, 10, 32, 255);
 
-World::World(const Settings::World &config, const MaterialRegistry &materials)
-	: _config(config), _materials(materials),
+World::World(const Settings::World &config, const MaterialRegistry &materials,
+			 const ReactionTable *reactions)
+	: _config(config), _materials(materials), _reactions(reactions),
 	  _random(static_cast<std::uint64_t>(config.seed)),
 	  _capacity(static_cast<std::size_t>(config.maxParticles)), _cache(nullptr),
 	  _shift(std::countr_zero(static_cast<unsigned>(config.getChunkCells()))),
 	  _size(config.getChunkCells()), _mask(config.getChunkCells() - 1),
 	  _parity(0), _chunkLimitHit(false), _awakeChunks(0), _stepped(0),
 	  _sleepEnabled(true), _sleepTicks(10), _renderMode(0), _hasDown(false),
-	  _downX(0.0f), _downY(0.0f), _ground(0.0f) {
+	  _downX(0.0f), _downY(0.0f), _ground(0.0f), _rateTimer(0.0f),
+	  _clamped(0) {
 	_particles.reserve(_capacity);
+	_isWater.assign(_materials.size(), 0);
+	for (const char *name : {"Water", "Water vapour", "Cloud", "Ice", "Snow"}) {
+		const std::size_t index = _materials.find(name);
+		if (index != MaterialRegistry::npos) _isWater[index] = 1;
+	}
 	if (isFixed()) createFixedChunks();
 	spawnPreset();
 }
@@ -461,7 +468,11 @@ StepContext World::contextFor(float dt, const Settings &settings) {
 	context.scaleHeight = settings.atmosphere.scaleHeight;
 	context.stiffness = settings.atmosphere.stiffness;
 	context.bandThickness = settings.atmosphere.bandThickness;
-	if (context.atmosphere) _ground = groundHeight(context.upX, context.upY);
+	const bool needsGround =
+		context.atmosphere ||
+		(settings.thermal.enabled && settings.thermal.lapseRate > 0.0f) ||
+		(settings.thermal.reactions && _reactions != nullptr);
+	if (needsGround) _ground = groundHeight(context.upX, context.upY);
 	context.ground = _ground;
 	return context;
 }
@@ -575,6 +586,8 @@ World &World::step(float dt, const Settings &settings) {
 	_sleepTicks = static_cast<std::uint8_t>(settings.time.sleepTicks);
 	const StepContext context = contextFor(dt, settings);
 	for (Chunk *chunk : awakeChunksInOrder(context)) scan(*chunk, context);
+	diffuseHeat(context, settings.thermal);
+	react(context, settings.thermal);
 	if (!isFixed()) despawnFar();
 	return settleChunks();
 }
@@ -636,7 +649,10 @@ World &World::settleChunks() {
 }
 
 World &World::wakeAll() {
-	for (const auto &[id, chunk] : _chunks) chunk->awake = _wakeTicks;
+	for (const auto &[id, chunk] : _chunks) {
+		chunk->awake = _wakeTicks;
+		chunk->heat = _heatTicks;
+	}
 	for (Particle &particle : _particles) particle.still = 0;
 	return redrawAll();
 }
@@ -754,6 +770,16 @@ World &World::draw(const Settings::Render &render, raylib::Rectangle view,
 									 ? raylib::Color(80, 220, 120, 120)
 									 : raylib::Color(255, 255, 255, 30));
 	}
+	if (render.reactionFlash)
+		for (const Flash &spot : _flashes) {
+			const raylib::Rectangle cell(static_cast<float>(spot.x),
+										 static_cast<float>(spot.y), 1, 1);
+			if (!CheckCollisionRecs(cell, view)) continue;
+			const float alpha = std::clamp(spot.time / _flashSeconds, 0.0f, 1.0f);
+			DrawRectangleRec(cell, raylib::Color(255, 255, 255,
+												 static_cast<unsigned char>(
+													 200.0f * alpha)));
+		}
 	if (isFixed() && render.worldBorder) drawEdges(_config, line);
 	return *this;
 }

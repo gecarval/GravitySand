@@ -30,6 +30,10 @@ Settings::BrushShape Settings::Brush::getShape() const noexcept {
 	return static_cast<BrushShape>(shape);
 }
 
+Settings::BrushTool Settings::Brush::getTool() const noexcept {
+	return static_cast<BrushTool>(tool);
+}
+
 int Settings::World::getChunkCells() const noexcept {
 	return chunkSizes[std::min(chunkSize, std::size(chunkSizes) - 1)];
 }
@@ -114,6 +118,26 @@ Settings::Settings() {
 		   atmosphere.bandThickness, 0, 200, 1)
 		.visible = hasAtmosphere;
 
+	Section &thermalSection = addSection("thermal", "Heat");
+	toggle(thermalSection, "enabled", "Heat flows between particles",
+		   thermal.enabled);
+	const auto hasHeat = [this] { return thermal.enabled; };
+	number(thermalSection, "rate", "Heat flow speed", thermal.rate, 0, 50,
+		   0.1f)
+		.visible = hasHeat;
+	number(thermalSection, "airConductivity", "Air conductivity",
+		   thermal.airConductivity, 0, 0.1f, 0.0005f)
+		.visible = hasHeat;
+	number(thermalSection, "ambient", "Ambient temperature (C)",
+		   thermal.ambient, -100, 200, 1);
+	number(thermalSection, "lapseRate", "Air cools with height (C per cell)",
+		   thermal.lapseRate, 0, 5, 0.01f);
+	toggle(thermalSection, "reactions", "Reactions", thermal.reactions);
+	toggle(thermalSection, "latentHeat",
+		   "Latent heat (melting and boiling cost energy)",
+		   thermal.latentHeat)
+		.visible = [this] { return thermal.reactions; };
+
 	Section &renderSection = addSection("render", "Render");
 	choice(renderSection, "mode", "Colour by", render.mode,
 		   {"Material", "Temperature", "Velocity", "Density", "Sleeping"});
@@ -124,14 +148,20 @@ Settings::Settings() {
 	toggle(renderSection, "worldBorder", "World border", render.worldBorder);
 	toggle(renderSection, "chunkBorders", "Chunk borders (awake in green)",
 		   render.chunkBorders);
+	toggle(renderSection, "reactionFlash", "Flash cells that just reacted",
+		   render.reactionFlash);
 
 	Section &brushSection = addSection("brush", "Brush");
+	choice(brushSection, "tool", "Tool (H heat, C cool, 1-0 paint)",
+		   brush.tool, {"Paint", "Heat", "Cool"});
 	number(brushSection, "radius", "Radius (Ctrl + wheel)", brush.radius, 0.5f,
 		   64, 0.5f);
 	choice(brushSection, "shape", "Shape", brush.shape, {"Circle", "Square"});
 	number(brushSection, "density", "Spray density", brush.density, 0.01f, 1,
 		   0.01f);
 	toggle(brushSection, "replace", "Paint over particles", brush.replace);
+	number(brushSection, "heatRate", "Heat / cool rate (C per second)",
+		   brush.heatRate, 10, 5000, 10);
 
 	Section &debugSection = addSection("debug", "Debug");
 	toggle(debugSection, "overlay", "Debug overlay (F3)", debug.overlay);

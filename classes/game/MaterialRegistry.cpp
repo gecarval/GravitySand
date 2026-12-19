@@ -15,30 +15,35 @@ using Json = nlohmann::json;
 static constexpr const char *defaultMaterials = R"({
   "materials": [
     { "name": "Sand", "class": "solid", "color": "#C2B280", "shade": 0.1,
-      "density": 1.6, "friction": 0.1 },
+      "density": 1.6, "friction": 0.1, "conductivity": 0.15,
+      "heatCapacity": 0.8 },
     { "name": "Stone", "class": "solid", "color": "#76767E", "shade": 0.1,
-      "density": 2.5, "rigid": true },
+      "density": 2.5, "rigid": true, "conductivity": 0.3,
+      "heatCapacity": 0.8 },
     { "name": "Glass", "class": "solid", "color": "#BCE4EE", "shade": 0.04,
-      "density": 2.5, "rigid": true },
+      "density": 2.5, "rigid": true, "conductivity": 0.2,
+      "heatCapacity": 0.8 },
     { "name": "Ice", "class": "solid", "color": "#A6D6F2", "shade": 0.05,
-      "density": 0.92, "rigid": true, "temperature": -10 },
+      "density": 0.92, "rigid": true, "temperature": -10,
+      "conductivity": 0.4, "heatCapacity": 2 },
     { "name": "Snow", "class": "solid", "color": "#F2F6FF", "shade": 0.04,
       "density": 0.3, "friction": 0.5, "drag": 4, "drift": 0.3,
-      "temperature": -5 },
+      "temperature": -5, "conductivity": 0.05, "heatCapacity": 2 },
     { "name": "Water", "class": "liquid", "color": "#2E6FD8", "shade": 0.05,
-      "density": 1.0, "fluidity": 4 },
+      "density": 1.0, "fluidity": 4, "conductivity": 0.3, "heatCapacity": 4 },
     { "name": "Lava", "class": "liquid", "color": "#FF4A10", "shade": 0.12,
-      "density": 2.6, "fluidity": 1, "friction": 0.6, "temperature": 1200 },
+      "density": 2.6, "fluidity": 1, "friction": 0.6, "temperature": 1400,
+      "conductivity": 0.2, "heatCapacity": 1.5 },
     { "name": "Fire", "class": "gas", "color": "#FFD040", "colorEnd": "#B01800",
       "shade": 0.1, "density": 0.0003, "gravityScale": -0.6, "drag": 2,
       "drift": 0.4, "fluidity": 1, "life": [0.4, 1.2], "temperature": 800,
-      "band": false },
+      "band": false, "conductivity": 0.1, "heatSource": true },
     { "name": "Water vapour", "class": "gas", "color": "#C8D6E4",
       "shade": 0.05, "density": 0.0006, "gravityScale": -0.3, "drag": 3,
-      "drift": 0.5, "fluidity": 2, "temperature": 110 },
+      "drift": 0.5, "fluidity": 2, "temperature": 110, "conductivity": 0.2 },
     { "name": "Cloud", "class": "gas", "color": "#E6EAF0", "shade": 0.04,
       "density": 0.0002, "gravityScale": -0.2, "drag": 4, "drift": 0.3,
-      "fluidity": 2, "temperature": 0 }
+      "fluidity": 2, "temperature": 0, "conductivity": 0.2 }
   ]
 }
 )";
@@ -144,7 +149,8 @@ static const char *knownKeys[] = {
 	"name",		 "class",		 "color", "colorEnd", "shade",
 	"density",	 "gravityScale", "drag",  "restitution", "friction",
 	"fluidity",	 "drift",		 "rigid", "life",	 "temperature",
-	"band",		 "height"};
+	"band",		 "height",		 "conductivity", "heatCapacity",
+	"heatSource"};
 
 static std::unique_ptr<Substance> readMaterial(const Json &json,
 											  std::size_t index,
@@ -195,6 +201,9 @@ static std::unique_ptr<Substance> readMaterial(const Json &json,
 	reader.number("temperature", properties.temperature, -273.15f, 100000.0f);
 	reader.flag("band", properties.band);
 	reader.number("height", properties.height, -1.0f, 100000.0f);
+	reader.number("conductivity", properties.conductivity, 0.0f, 1.0f);
+	reader.number("heatCapacity", properties.heatCapacity, 0.05f, 100.0f);
+	reader.flag("heatSource", properties.heatSource);
 
 	switch (properties.kind) {
 	case Substance::Kind::Solid:
@@ -361,6 +370,9 @@ bool MaterialRegistry::save(const std::string &path, std::string &error) const {
 			json["band"] = p.band;
 			json["height"] = rounded(p.height);
 		}
+		json["conductivity"] = rounded(p.conductivity);
+		json["heatCapacity"] = rounded(p.heatCapacity);
+		if (p.heatSource) json["heatSource"] = true;
 		list.push_back(json);
 	}
 	const std::string temporary = path + ".tmp";

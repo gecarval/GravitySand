@@ -1,8 +1,8 @@
 # Handoff: where the falling-sand engine stands
 
-Branch `feat/falling-sand-engine`. M0, M1 and M2 from `docs/ROADMAP.md` are
-done; the roadmap has the full decisions and edge cases per milestone. Next is
-**M3: temperature and reactions**.
+Branch `feat/falling-sand-engine`. M0 to M3 from `docs/ROADMAP.md` are done;
+the roadmap has the full decisions and edge cases per milestone. Next is
+**M4: Barnes–Hut gravity**.
 
 ## Run and test
 
@@ -10,8 +10,11 @@ done; the roadmap has the full decisions and edge cases per milestone. Next is
   (`tests/sim_test.cpp`), `make test SAN=1` with ASan/UBSan (slow, ~3 min).
 - Config lives in `config/` (git-ignored): `settings.json` (autosaved on quit
   unless it was broken at load) and `materials.json` (written from the
-  built-in defaults in `MaterialRegistry.cpp` when missing). Delete either to
-  get the defaults back.
+  built-in defaults in `MaterialRegistry.cpp` when missing) and
+  `reactions.json` (same, from `ReactionTable.cpp`). Delete any of them to
+  get the defaults back. An old `materials.json` from before M3 has no
+  `conductivity` / `heatCapacity` / `heatSource`, so Fire won't be a heat
+  source: delete it.
 
 ## Code map (`classes/game/`)
 
@@ -31,6 +34,13 @@ done; the roadmap has the full decisions and edge cases per milestone. Next is
 - `Substance` → `Solid` / `Liquid` / `Gas`: per-material rules. Named
   `Substance` because raylib already has a global `struct Material`.
 - `MaterialRegistry`: load / save / revert-by-name of `materials.json`.
+- `ReactionTable`: `reactions.json` rules resolved to material indices, with
+  a per-material rule list. The world holds a pointer (nullptr = no
+  reactions, which the older tests use).
+- `WorldThermal.cpp`: the `World` methods for heat diffusion (`diffuseHeat`,
+  `heatChunks`), reactions (`react`, `tryReaction`, `convert`), `addHeat`
+  (heat brush) and `countWater`. A tick is scan → heat → reactions →
+  despawn → settle.
 - `Brush`, `MaterialPalette`, `Hud` (overlay + status bar + legend),
   `CameraController`, `SimClock` (fixed timestep), `Random` (xoshiro256**),
   `Notifications`, `Heatmap`, `GLFunctions` (compute loader from
@@ -59,19 +69,30 @@ done; the roadmap has the full decisions and edge cases per milestone. Next is
 - N-body gravity was removed in M1 with the old Particle/QuadTree; it comes
   back in M4 (flat Barnes–Hut with θ, potential φ for gas bands).
 - Single-threaded update; the checkerboard multithreading is parked for M5.
-- Temperature is stored per particle but nothing changes it yet (M3).
 - Load world is a placeholder (M6).
 - Nothing was tested with a real mouse in the last sessions: the brush,
   palette, Materials tab, render modes and middle-click pick were checked
   through code review and rendered screenshots only. Worth a manual pass.
 
-## M3 starting points
+- M3 UI (heat / cool brush, Heat and Reactions tabs, reaction flashes,
+  overlay lines) builds but was never run in a window either.
 
-- Heat diffusion: add a pass after the scan over awake chunks; needs
-  per-material conductivity/heat capacity in `Substance::Properties` and
-  `materials.json` (add to `knownKeys`, the reader, `save()` and the
-  Materials tab).
-- Reactions: `config/reactions.json` with threshold rules (with hysteresis)
-  and contact rules, as described in the roadmap. A conversion only changes
-  `particle.material` (+ life/temperature), keeping the index and cell.
-- Ambient temperature lapse with height can reuse `StepContext.ground/up`.
+## M3 things that bit us (don't undo them)
+
+- The reaction pass walks the pool from the end: an emit removes the cloud,
+  and `remove()` swap-moves the last particle into the hole, which was then
+  already visited. `removeDuringReactions` carries its "reacted" mark along.
+- A contact partner in a chunk that the heat pass skips must not get a
+  delta (it would never be applied, and energy would leak), hence the
+  `heatMark` check. Wrap edges make every chunk count, because wrapped
+  neighbours aren't adjacent chunks.
+- A NaN temperature is reset before the exchange, or it spreads to its
+  neighbours within the same substep.
+- The ground height is computed whenever heat with a lapse rate or reactions
+  are on, not only for gas bands (`minHeight` and the ambient need it).
+
+## M4 starting points
+
+- Gas bands and the ambient lapse both use `StepContext.ground/up`; they
+  switch to φ together.
+- Profile with Tracy before optimising (see M5).

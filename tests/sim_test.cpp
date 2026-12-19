@@ -79,6 +79,99 @@ static void m2(const MaterialRegistry &m) {
 	  printf("sealed box: cloud mean row %.1f (top is 0), count %zu\n", 48 - meanHeight(w, cloud, 48), w.getParticleCount());
 	  CHECK(w.getParticleCount() == 512 && highest(w, cloud) == 0 && 48 - meanHeight(w, cloud, 48) < 8, "sealed gas wrong"); }
 }
+
+static size_t countOf(World &w, size_t material) { size_t n = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) if (w.particle(i).material == material) ++n; return n; }
+static double energy(World &w, const MaterialRegistry &m) { double e = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) e += m.at(w.particle(i).material).getProperties().heatCapacity * w.particle(i).temperature; return e; }
+static void m3(const MaterialRegistry &m) {
+	ReactionTable table(m);
+	{ std::vector<std::string> warnings; ReactionTable t(m);
+	  CHECK(t.parse(std::string(ReactionTable::defaults()), m, warnings) && warnings.empty() && t.size() == 11, "default reactions: %zu warnings", warnings.size());
+	  warnings.clear();
+	  CHECK(t.parse(R"({"reactions":[{"from":"Stone","above":900,"to":"Lava"},{"from":"Lava","below":1000,"to":"Stone"},{"from":"Nope","above":1,"to":"Sand"},{"from":"Sand","to":"Glass"}]})", m, warnings), "parse failed");
+	  for (auto &w : warnings) printf("  reactions warning: %s\n", w.c_str());
+	  CHECK(warnings.size() == 3 && t.size() == 2, "bad rules not reported (%zu warnings, %zu rules)", warnings.size(), t.size());
+	  CHECK(!t.parse("{ broken", m, warnings), "broken JSON accepted"); }
+	size_t sand = m.find("Sand"), water = m.find("Water"), lava = m.find("Lava"), vapour = m.find("Water vapour"), cloud = m.find("Cloud"), stone = m.find("Stone"), snow = m.find("Snow"), ice = m.find("Ice");
+	Settings s; s.world.width = 64; s.world.height = 64; s.world.preset = 0;
+	{ // sealed, fully packed box: heat only moves between particles, energy is conserved, no overshoot
+	  World w(s.world, m);
+	  for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) { w.spawn(x < 32 ? stone : sand, x, y, false); if (x < 16) w.addHeat(x, y, 980); }
+	  double e0 = energy(w, m); run(w, s, 600, "conserve");
+	  float lo = 1e9f, hi = -1e9f; for (size_t i = 0; i < w.getParticleCount(); ++i) { lo = std::min(lo, w.particle(i).temperature); hi = std::max(hi, w.particle(i).temperature); }
+	  double e1 = energy(w, m);
+	  printf("conserve: energy %.0f -> %.0f, temperatures now %.1f..%.1f\n", e0, e1, lo, hi);
+	  CHECK(std::abs(e1 - e0) / e0 < 1e-3, "energy not conserved");
+	  CHECK(lo >= 20 - 0.01f && hi <= 1000 + 0.01f && hi - lo < 980, "diffusion overshot or didn't spread"); }
+	{ // fastest settings stay stable; NaN is clamped and reported
+	  Settings t; t.world = s.world; t.thermal.rate = 50;
+	  World w(t.world, m);
+	  for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) { w.spawn(stone, x, y, false); if ((x + y) % 2) w.addHeat(x, y, 5000); }
+	  run(w, t, 120, "stable");
+	  bool finite = true; float hi = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) { finite = finite && std::isfinite(w.particle(i).temperature); hi = std::max(hi, w.particle(i).temperature); }
+	  CHECK(finite && hi <= 5020.01f && w.getClampedCount() == 0, "unstable diffusion (max %.1f, clamped %zu)", hi, w.getClampedCount());
+	  w.particle(0).temperature = NAN; w.step(1.f / 60, t);
+	  printf("stable: max %.1f, after NaN: clamped %zu, temp %.1f\n", hi, w.getClampedCount(), w.particle(0).temperature);
+	  CHECK(w.getClampedCount() >= 1 && std::isfinite(w.particle(0).temperature), "NaN not clamped"); }
+	{ // one conversion per particle per tick: hot snow becomes water, then vapour on a later tick
+	  World w(s.world, m, &table);
+	  for (int x = 0; x < 64; ++x) w.spawn(stone, x, 63, false);
+	  w.spawn(snow, 30, 62, false); w.addHeat(30, 62, 500);
+	  w.step(1.f / 60, s); const Particle *p = w.particleAt(30, 62);
+	  size_t first = p ? p->material : 999;
+	  w.step(1.f / 60, s);
+	  printf("chain: snow -> %s -> %s\n", first < m.size() ? m.at(first).getName().c_str() : "?", countOf(w, vapour) ? "Water vapour" : "?");
+	  CHECK(first == water && countOf(w, vapour) == 1, "chained or missing conversion"); }
+	{ // hysteresis: stone between the freeze and melt points stays put
+	  World w(s.world, m, &table);
+	  for (int y = 32; y < 64; ++y) for (int x = 0; x < 64; ++x) { w.spawn(stone, x, y, false); w.addHeat(x, y, 1130); }
+	  Settings t; t.world = s.world; t.thermal.airConductivity = 0;
+	  run(w, t, 300, "hysteresis");
+	  CHECK(countOf(w, lava) == 0 && countOf(w, stone) == 2048, "stone changed between thresholds"); }
+	{ // lava + water: stone and vapour on contact
+	  World w(s.world, m, &table);
+	  for (int y = 40; y < 64; ++y) for (int x = 0; x < 64; ++x) w.spawn(water, x, y, false);
+	  for (int y = 20; y < 26; ++y) for (int x = 24; x < 40; ++x) w.spawn(lava, x, y, false);
+	  run(w, s, 300, "lava+water");
+	  printf("lava+water: lava %zu stone %zu vapour %zu water %zu\n", countOf(w, lava), countOf(w, stone), countOf(w, vapour), countOf(w, water));
+	  CHECK(countOf(w, stone) > 20 && countOf(w, lava) < 96 && countOf(w, vapour) > 0, "no contact reaction"); }
+	{ // lava pool in open air cools into stone, then stops reacting (no flip-flop)
+	  World w(s.world, m, &table);
+	  for (int y = 56; y < 64; ++y) for (int x = 0; x < 64; ++x) w.spawn(lava, x, y, false);
+	  size_t n = w.getParticleCount();
+	  Settings t; t.world = s.world; t.thermal.airConductivity = 0.02f;
+	  run(w, t, 3600, "cooling");
+	  size_t rate = 0; for (size_t r : w.getReactionRates()) rate += r;
+	  printf("cooling: lava %zu stone %zu of %zu, reactions last second %zu\n", countOf(w, lava), countOf(w, stone), n, rate);
+	  CHECK(countOf(w, stone) > n / 4 && countOf(w, lava) + countOf(w, stone) == n, "lava did not cool into stone");
+	  CHECK(rate < n / 10, "lava/stone flip-flopping"); }
+	{ // packed box with no free cell: clouds never overwrite, water total kept
+	  ReactionTable eager(m);
+	  for (size_t i = 0; i < eager.size(); ++i) if (eager.at(i).kind == ReactionTable::Kind::Emit) eager.edit(i).chance = 1;
+	  World w(s.world, m, &eager);
+	  for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) w.spawn(y < 32 ? cloud : stone, x, y, false);
+	  run(w, s, 120, "packed");
+	  CHECK(countOf(w, cloud) == 2048 && w.getParticleCount() == 4096, "emit overwrote a cell"); }
+	{ // water cycle: boil -> vapour rises -> cloud -> rain/snow -> water, total water constant
+	  Settings t; t.world.width = 96; t.world.height = 256; t.world.preset = 0;
+	  World w(t.world, m, &table);
+	  for (int y = 250; y < 256; ++y) for (int x = 0; x < 96; ++x) w.spawn(stone, x, y, false);
+	  for (int y = 244; y < 250; ++y) for (int x = 0; x < 96; ++x) w.spawn(water, x, y, false);
+	  const size_t total = w.countWater();
+	  size_t maxVapour = 0, maxCloud = 0, minWater = total, drift = 0;
+	  for (int tick = 0; tick < 7200; ++tick) {
+		  if (tick < 600) for (int y = 236; y < 250; ++y) for (int x = 0; x < 96; ++x) w.addHeat(x, y, 4);
+		  w.step(1.f / 60, t);
+		  maxVapour = std::max(maxVapour, countOf(w, vapour)); maxCloud = std::max(maxCloud, countOf(w, cloud)); minWater = std::min(minWater, countOf(w, water));
+		  if (w.countWater() != total) ++drift;
+		  if (tick % 1200 == 0) printf("  cycle t=%ds: water %zu vapour %zu cloud %zu snow %zu ice %zu\n", tick / 60, countOf(w, water), countOf(w, vapour), countOf(w, cloud), countOf(w, snow), countOf(w, ice));
+	  }
+	  CHECK(consistent(w, "cycle"), "cycle inconsistent");
+	  printf("cycle: total %zu -> %zu, ticks with a different total %zu, max vapour %zu, max cloud %zu, min water %zu, water at end %zu\n", total, w.countWater(), drift, maxVapour, maxCloud, minWater, countOf(w, water));
+	  CHECK(drift == 0, "water total changed");
+	  CHECK(maxVapour > total / 2 && maxCloud > total / 10, "water didn't boil or clouds didn't form");
+	  CHECK(countOf(w, water) + countOf(w, snow) + countOf(w, ice) > minWater + total / 10, "no rain or snow came back"); }
+	(void)sand;
+}
 int main() {
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
@@ -158,6 +251,7 @@ int main() {
 		CHECK(consistent(w, "pool"), "pool inconsistent");
 	}
 	m2(m);
+	m3(m);
 	printf(fails ? "%d FAILURES\n" : "all ok\n", fails);
 	return fails != 0;
 }

@@ -26,16 +26,20 @@ App::App(raylib::Window &window)
 	  _gpuCompute(gl::load(glfwGetProcAddress)), _quit(false) {
 	SetExitKey(KEY_NULL);
 	loadMaterials();
+	loadReactions();
 	_panel = std::make_unique<SettingsPanel>(
-		_settings, _materials, _notes,
-		SettingsPanel::Files{_settingsPath, _materialsPath},
+		_settings, _materials, *_reactions, _notes,
+		SettingsPanel::Files{_settingsPath, _materialsPath, _reactionsPath},
 		SettingsPanel::Actions{[this] { startWorld(); },
 							   [this] {
 								   if (_world) _world->wakeAll();
 							   }});
 	_palette = std::make_unique<MaterialPalette>(
 		_materials, [this] { return _brush.getMaterial(); },
-		[this](std::size_t index) { _brush.setMaterial(index); });
+		[this](std::size_t index) {
+			_brush.setMaterial(index);
+			_settings.setChoice(*_settings.findEntry("brush", "tool"), 0);
+		});
 	_panel->load(true);
 	_settings.addListener(
 		[this](const Settings::Entry *entry) { settingChanged(entry); });
@@ -65,7 +69,8 @@ App &App::settingChanged(const Settings::Entry *entry) {
 	if (!_world) return *this;
 	const bool physics = entry == nullptr || entry->section == "time" ||
 						 entry->section == "gravity" ||
-						 entry->section == "atmosphere";
+						 entry->section == "atmosphere" ||
+						 entry->section == "thermal";
 	if (physics) _world->wakeAll();
 	return *this;
 }
@@ -80,26 +85,57 @@ App &App::loadMaterials() {
 		_notes.push(Notifications::Level::Error,
 					std::string(_materialsPath) +
 						" can't be used, running with the built-in materials");
+	return pushWarnings("materials", result.warnings);
+}
+
+App &App::pushWarnings(const std::string			  &prefix,
+					   const std::vector<std::string> &warnings) {
 	constexpr std::size_t shown = 3;
-	for (std::size_t i = 0; i < result.warnings.size(); ++i) {
+	for (std::size_t i = 0; i < warnings.size(); ++i) {
 		if (i < shown)
 			_notes.push(Notifications::Level::Warning,
-						"materials: " + result.warnings[i]);
+						prefix + ": " + warnings[i]);
 		else
-			TraceLog(LOG_WARNING, "materials: %s", result.warnings[i].c_str());
+			TraceLog(LOG_WARNING, "%s: %s", prefix.c_str(),
+					 warnings[i].c_str());
 	}
-	if (result.warnings.size() > shown)
+	if (warnings.size() > shown)
 		_notes.push(Notifications::Level::Warning,
-					TextFormat("...and %zu more material warnings (see log)",
-							   result.warnings.size() - shown));
+					TextFormat("...and %zu more %s warnings (see log)",
+							   warnings.size() - shown, prefix.c_str()));
 	return *this;
+}
+
+App &App::loadReactions() {
+	_reactions = std::make_unique<ReactionTable>(_materials);
+	const ReactionTable::LoadResult result =
+		_reactions->load(_reactionsPath, _materials);
+	if (result.created)
+		_notes.push(Notifications::Level::Info,
+					std::string("Wrote the default reactions to ") +
+						_reactionsPath);
+	if (result.usedDefaults)
+		_notes.push(Notifications::Level::Error,
+					std::string(_reactionsPath) +
+						" can't be used, running with the built-in reactions");
+	return pushWarnings("reactions", result.warnings);
 }
 
 App &App::selectMaterialWithKeys() {
 	constexpr int keys[] = {KEY_ONE, KEY_TWO,	KEY_THREE, KEY_FOUR, KEY_FIVE,
 							KEY_SIX, KEY_SEVEN, KEY_EIGHT, KEY_NINE, KEY_ZERO};
+	Settings::Entry *tool = _settings.findEntry("brush", "tool");
 	for (std::size_t i = 0; i < std::size(keys) && i < _materials.size(); ++i)
-		if (IsKeyPressed(keys[i])) _brush.setMaterial(i);
+		if (IsKeyPressed(keys[i])) {
+			_brush.setMaterial(i);
+			_settings.setChoice(*tool, 0);
+		}
+	const auto pick = [this, tool](Settings::BrushTool chosen) {
+		const std::size_t value = static_cast<std::size_t>(chosen);
+		_settings.setChoice(*tool, _settings.brush.tool == value ? 0 : value);
+	};
+	if (IsKeyPressed(KEY_H)) pick(Settings::BrushTool::Heat);
+	if (IsKeyPressed(KEY_C)) pick(Settings::BrushTool::Cool);
 	return *this;
 }
 
@@ -115,7 +151,8 @@ App &App::placePalette() {
 App &App::startWorld() {
 	_focus.releaseAll();
 	_world.reset();
-	_world = std::make_unique<World>(_settings.world, _materials);
+	_world = std::make_unique<World>(_settings.world, _materials,
+									 _reactions.get());
 	_clock.reset();
 	_clock.setPaused(false);
 	_camera.fitTo(_world->getStartArea());

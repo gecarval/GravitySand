@@ -76,6 +76,9 @@ class Substance : public Object {
 		float		  temperature = 20.0f;
 		bool		  band = true;
 		float		  height = -1.0f;
+		float		  conductivity = 0.2f;
+		float		  heatCapacity = 1.0f;
+		bool		  heatSource = false;
 	};
 
   protected:

@@ -316,55 +316,74 @@ removing a support wakes the pile above through the neighbour wake.
 - The multithreaded chunk update isn't needed yet: a 10k-particle scene
   steps in under 1 ms. It stays a candidate for M5.
 
-## M3: Temperature and reactions
+## M3: Temperature and reactions ✅
 
-**Tasks**
-- [ ] Heat diffusion on the grid (explicit, stable step:
-      `dt * conductivity <= 0.25`, substep if not) plus loss to the ambient
-      temperature. Empty cells are air with their own conductivity.
-- [ ] `ReactionTable` from `reactions.json`: threshold rules (from, temp
-      comparison, to) and contact rules (A + B → C + D, probability, energy
-      released or absorbed).
-- [ ] Stone, Glass, Lava, Ice, Water vapour and Cloud reactions, from the
-      table above. Lava + Water contact → Stone + Vapour.
-- [ ] Water cycle: Water boils → Vapour floats to its band → condenses into
-      Cloud → rains Water or snows Snow depending on temperature → Snow/Ice
-      melt back into Water.
-- [ ] Ambient temperature drops with height (a lapse rate on φ), so clouds
-      high up are cold enough to snow. Configurable, can be off.
-- [ ] A conversion keeps the particle's index, pos, vel and temperature and
-      changes only its material. Mass changes with the new material.
+**Done**
+- [x] Heat diffusion (`classes/game/WorldThermal.cpp`): each side pair of
+      particles exchanges `rate · harmonic(k_a, k_b) · ΔT`, divided by each
+      side's heat capacity, so energy is conserved between particles. Free
+      cells are air at the ambient temperature (a heat sink, `Air
+      conductivity`); walls insulate. Substeps keep every pair under a quarter
+      of the difference per substep (`rate` is lowered if 8 substeps aren't
+      enough). Heat sources (Fire, `"heatSource": true`) hold their spawn
+      temperature. New material keys: `conductivity`, `heatCapacity`,
+      `heatSource`.
+- [x] Chunks whose temperatures stopped changing (< 0.01 °C per tick for 30
+      ticks) are skipped, together with chunks that aren't next to an awake
+      or warm one. A settled 57k-particle world costs ~0.5 ms per tick more
+      than with heat off; a lava blob in it ~2 ms.
+- [x] `ReactionTable` (`config/reactions.json`, written from the built-in
+      rules when missing): threshold rules (`above` / `below`), contact rules
+      (`touching`, `otherTo`), emit rules (`emit`), with `chance` per tick,
+      `heat` / `otherHeat` released or absorbed, `neighbours` (same or target
+      material among the 8 neighbours) and `minHeight` above the ground.
+- [x] Sand → Glass, Stone ↔ Lava, Water ↔ Ice, Snow → Water, Water → Vapour
+      → Cloud → rain or snow; Lava + Water → Stone + Vapour on contact.
+- [x] Water cycle closes: in the test, 576 water boils, becomes cloud and
+      rains back, and the water total never changes on any tick.
+- [x] Ambient temperature drops with height above the ground (`lapseRate`,
+      0 turns it off), so high clouds snow.
+- [x] A conversion keeps the index, cell, offset, velocity and temperature
+      and only changes the material (and with it mass, colour and rules).
 
-**UI/UX**: Heat / Cool brushes (add or remove °C per second). Temperature
-heatmap with a legend. A Reactions tab that lists the rules, each with an
-on/off switch and editable thresholds. A short highlight on cells that just
-reacted (can be turned off). A log of reaction counts per second.
+**UI/UX**: Heat tab (heat on/off, flow speed, air conductivity, ambient,
+lapse rate, reactions on/off, latent heat on/off). Brush tool Paint / Heat /
+Cool (H and C toggle, number keys and the palette go back to Paint) with a
+rate in °C per second and an orange / cyan outline. Reactions tab: pick a
+rule, switch it off, edit threshold, chance, heat and min height live, Save
+to file / Revert to file. Materials tab: conductivity, heat capacity, heat
+source. Render tab: "Flash cells that just reacted". Overlay: reactions per
+second with the busiest two, water total, clamped temperatures. Temperature
+legend now goes to 2000 °C.
 
-**Edge cases**
-- Flip-flopping at a threshold (Lava ↔ Stone every tick around 1000°). Use
-  **hysteresis**: melt above `meltPoint`, freeze below `freezePoint`, with
-  `freezePoint < meltPoint`.
-- Chained reactions in one tick (Stone → Lava → Stone). At most one
-  conversion per particle per tick.
-- Latent heat: melting takes energy away so lava doesn't spread through stone
-  instantly. Each conversion has an energy cost/release, and keeping energy
-  balanced is a checkbox you can turn on.
-- Vapour filling the screen: `life`, condensation and a particle cap.
-- Fire next to Water: water should heat up, not turn into vapour after one
-  frame. Thresholds plus heat capacity handle this.
-- Glass is a dead end on purpose (it never melts back in this version). Write
-  that down so it doesn't get reported as a bug.
-- Water vanishing over time: boiling, clouds and rain must keep the total
-  water roughly constant. Track it in the debug overlay (water + vapour +
-  cloud moisture + ice + snow).
-- Rain or snow spawning into an occupied cell: skip the emit and keep the
-  moisture, never overwrite.
-- Clouds forming a single vapour particle at a time (looks like noise). The
-  neighbour count in the condense rule prevents it.
-- Snow landing on lava or fire: melts and boils in the same tick? No: one
-  conversion per tick still applies.
-- Temperatures that blow up to NaN or inf (unstable diffusion). Clamp to
-  `[absoluteZero, maxTemp]` and show it in the debug overlay.
+**Edge cases handled** (headless tests, ASan/UBSan): energy conserved in a
+packed box and no overshoot; the fastest settings stay stable; a NaN
+temperature is reset to ambient before it spreads and counted in the
+overlay; values are clamped to [-273.15, 100000]; hysteresis (stone between
+900 and 1200 stays stone, and a load warning when a change-back threshold
+isn't below the change, or the latent heat pushes the product back over it);
+one conversion per particle per tick (hot snow → water, vapour only on the
+next tick), also across removals; emits never overwrite a cell and keep the
+cloud instead; a lava pool cools to stone and then stops reacting; broken or
+unknown rules are skipped with a warning.
+
+**Notes**
+- The rule syntax is `"above": 100` / `"below": 0` instead of the
+  `"when": "temp > 100"` strings sketched above: no expression parser, and
+  the file is checked for hysteresis on load.
+- `inBand` became `minHeight` (cells above the ground) on the condense rule,
+  so vapour doesn't condense straight back over boiling water.
+- Moisture: one cloud particle holds exactly one particle of water. An emit
+  spawns the rain/snow below the cloud and the cloud is used up, so no
+  moisture field was added to `Particle` (still 40 bytes).
+- Latent heat (the checkbox) applies to threshold rules. Contact rules
+  always apply their `heat`, because without it Lava + Water would make
+  stone at 1400 °C that melts again on the next tick.
+- Glass is a dead end on purpose: nothing melts it back in this version.
+- Lava now spawns at 1400 °C (it was 1200), or it could never melt stone at
+  1200 °C.
+- Vapour takes ~40 s to cool enough to condense with the default air
+  conductivity; raise it (Heat tab) for a faster cycle.
 
 ## M4: Barnes–Hut gravity (CPU, correct)
 
@@ -431,6 +450,12 @@ context menu to "Place attractor / Remove attractor".
 - [ ] Later: build the LBVH on the GPU, then Margolus CA passes and heat
       diffusion as compute shaders. CPU code stays as the reference and
       fallback.
+
+- [ ] Profile with [Tracy](https://github.com/wolfpld/tracy) (zones around
+      scan, heat, reactions, ground height, texture uploads) before and after
+      each optimisation. Known hot spots from M3: the heat pass on the 3×3
+      chunks around anything warm, the O(N) ground-height and reaction
+      passes every tick.
 
 **UI/UX**: a "Compute: Auto / CPU / GPU" dropdown that switches live, and the
 overlay shows which path is running and why it fell back.

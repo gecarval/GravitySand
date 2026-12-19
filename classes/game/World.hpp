@@ -7,6 +7,7 @@
 #include "Object.hpp"
 #include "Particle.hpp"
 #include "Random.hpp"
+#include "ReactionTable.hpp"
 #include "Rectangle.hpp"
 #include "Settings.hpp"
 #include "Vector2.hpp"
@@ -27,6 +28,15 @@ class World : public Object {
 	enum class Move { Moved, Blocked, Removed };
 	enum class Spawn { Spawned, Occupied, Outside, PoolFull, ChunkLimit };
 
+	struct Flash {
+		std::int32_t x;
+		std::int32_t y;
+		float		 time;
+	};
+
+	static constexpr float absoluteZero = -273.15f;
+	static constexpr float maxTemperature = 100000.0f;
+
   private:
 	struct Target {
 		Cell		 cell;
@@ -36,6 +46,7 @@ class World : public Object {
 
 	Settings::World										_config;
 	const MaterialRegistry							   &_materials;
+	const ReactionTable								   *_reactions;
 	Random												_random;
 	std::vector<Particle>								_particles;
 	std::size_t											_capacity;
@@ -55,6 +66,14 @@ class World : public Object {
 	float												_downX;
 	float												_downY;
 	float												_ground;
+	std::vector<float>									_heatDelta;
+	std::vector<std::uint8_t>							_converted;
+	std::vector<std::uint8_t>							_isWater;
+	std::vector<std::size_t>							_reactionCounts;
+	std::vector<std::size_t>							_reactionRates;
+	float												_rateTimer;
+	std::vector<Flash>									_flashes;
+	std::size_t											_clamped;
 
 	static constexpr int   _wakeTicks = 3;
 	static constexpr int   _freeAfterTicks = 600;
@@ -64,6 +83,12 @@ class World : public Object {
 	static constexpr float _infiniteStartHeight = 360.0f;
 	static constexpr int   _groundBins = 512;
 	static constexpr float _groundPercentile = 0.99f;
+	static constexpr int   _maxHeatSubsteps = 8;
+	static constexpr int   _heatTicks = 30;
+	static constexpr float _heatQuiet = 0.01f;
+	static constexpr float _maxPairCoefficient = 0.25f;
+	static constexpr float _flashSeconds = 0.3f;
+	static constexpr std::size_t _maxFlashes = 8192;
 
 	static std::uint64_t key(std::int32_t chunkX, std::int32_t chunkY) noexcept;
 	Chunk			   *findChunk(std::int32_t chunkX, std::int32_t chunkY) const;
@@ -90,11 +115,36 @@ class World : public Object {
 	World			  &scan(Chunk &chunk, const StepContext &context);
 	World			  &despawnFar();
 	World			  &settleChunks();
+	float			   heightOf(const Particle &particle,
+								const StepContext &context) const noexcept;
+	float			   ambientAt(const Particle &particle,
+								 const StepContext &context,
+								 const Settings::Thermal &thermal) const noexcept;
+	std::int32_t	   indexAt(const Target &target) const;
+	std::vector<Chunk *> heatChunks();
+	World			  &diffuseHeat(const StepContext &context,
+								   const Settings::Thermal &thermal);
+	World			  &react(const StepContext &context,
+							 const Settings::Thermal &thermal);
+	bool			   tryReaction(std::size_t index,
+								   const ReactionTable::Reaction &rule,
+								   const StepContext &context,
+								   const Settings::Thermal &thermal,
+								   std::size_t start);
+	int				   countAround(const Particle &particle, std::size_t a,
+								   std::size_t b) const;
+	std::size_t		   findPartner(const Particle &particle,
+								   std::size_t material, std::size_t start) const;
+	World			  &convert(std::size_t index, std::size_t material,
+							   float heat);
+	World			  &flash(std::int32_t x, std::int32_t y);
+	World			  &removeDuringReactions(std::size_t index, std::size_t start);
 	World			  &refreshPixels(Chunk &chunk);
 	raylib::Color	   pixelFor(const Chunk &chunk, const Particle &particle) const;
 
   public:
-	World(const Settings::World &config, const MaterialRegistry &materials);
+	World(const Settings::World &config, const MaterialRegistry &materials,
+		  const ReactionTable *reactions = nullptr);
 	World(World &&other) = delete;
 	World(const World &other) = delete;
 	World &operator=(World &&other) = delete;
@@ -110,6 +160,7 @@ class World : public Object {
 	Spawn spawn(std::size_t material, std::int32_t x, std::int32_t y,
 				bool replace);
 	bool  erase(std::int32_t x, std::int32_t y);
+	bool  addHeat(std::int32_t x, std::int32_t y, float celsius);
 
 	Particle &particle(std::size_t index) noexcept;
 	Cell	  probe(std::int32_t x, std::int32_t y) const;
@@ -136,6 +187,10 @@ class World : public Object {
 	std::size_t				getSteppedCount() const noexcept;
 	bool					isAsleep(const Particle &particle) const noexcept;
 	float					getGround() const noexcept;
+	const ReactionTable	   *getReactions() const noexcept;
+	const std::vector<std::size_t> &getReactionRates() const noexcept;
+	std::size_t				getClampedCount() const noexcept;
+	std::size_t				countWater() const noexcept;
 
 	std::string_view className() const noexcept override;
 };

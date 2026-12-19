@@ -6,6 +6,7 @@
 #include "Focus.hpp"
 #include "MaterialRegistry.hpp"
 #include "Notifications.hpp"
+#include "ReactionTable.hpp"
 #include "Object.hpp"
 #include "Settings.hpp"
 
@@ -37,6 +38,7 @@ class SettingsPanel : public Object {
 	struct Files {
 		std::string settings;
 		std::string materials;
+		std::string reactions;
 	};
 
 	struct Actions {
@@ -47,10 +49,12 @@ class SettingsPanel : public Object {
   private:
 	Settings				&_settings;
 	MaterialRegistry		&_materials;
+	ReactionTable			&_reactions;
 	Notifications			&_notes;
 	Files					 _files;
 	Actions					 _actions;
 	std::size_t				 _editedMaterial;
+	std::size_t				 _editedReaction;
 	FlexBox					 _panel;
 	std::vector<FlexBox *>	 _pages;
 	std::vector<SectionView> _views;
@@ -68,6 +72,10 @@ class SettingsPanel : public Object {
 	SettingsPanel &buildWorldExtras(FlexBox &page);
 	SettingsPanel &buildFileButtons();
 	SettingsPanel &buildMaterialsPage();
+	SettingsPanel &buildReactionsPage();
+	SettingsPanel &reactionSlider(FlexBox &page, const std::string &label,
+								  float min, float max, float step,
+								  float ReactionTable::Reaction::*field);
 	SettingsPanel &materialSlider(FlexBox &page, const std::string &label,
 								  float min, float max, float step,
 								  float Substance::Properties::*field);
@@ -79,7 +87,7 @@ class SettingsPanel : public Object {
 
   public:
 	SettingsPanel(Settings &settings, MaterialRegistry &materials,
-				  Notifications &notes, const Files &files,
+				  ReactionTable &reactions, Notifications &notes, const Files &files,
 				  const Actions &actions);
 	SettingsPanel(SettingsPanel &&other) = delete;
 	SettingsPanel(const SettingsPanel &other) = delete;

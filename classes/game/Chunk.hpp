@@ -17,15 +17,17 @@ struct Chunk {
 	std::int32_t			  count;
 	int						  awake;
 	int						  emptyTicks;
+	int						  heat;
 	bool					  changed;
 	bool					  active;
 	bool					  pixelsDirty;
+	bool					  heatMark;
 
 	Chunk(std::int32_t x, std::int32_t y, int size)
 		: chunkX(x), chunkY(y),
 		  cells(static_cast<std::size_t>(size) * size, -1), texture(),
-		  count(0), awake(0), emptyTicks(0), changed(false), active(false),
-		  pixelsDirty(true) {
+		  count(0), awake(0), emptyTicks(0), heat(0), changed(false),
+		  active(false), pixelsDirty(true), heatMark(false) {
 	}
 	Chunk(const Chunk &other) = delete;
 	Chunk &operator=(const Chunk &other) = delete;

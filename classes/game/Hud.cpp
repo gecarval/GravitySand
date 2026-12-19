@@ -32,6 +32,28 @@ std::string Hud::stateText(const Frame &frame) const {
 	return text;
 }
 
+// Reactions in the last second, with the busiest two.
+std::string Hud::reactionText(const Frame &frame) const {
+	const ReactionTable			   *table = frame.world.getReactions();
+	const std::vector<std::size_t> &rates = frame.world.getReactionRates();
+	if (table == nullptr || !frame.settings.thermal.reactions)
+		return "Reactions off";
+	std::vector<std::size_t> order;
+	std::size_t				 total = 0;
+	for (std::size_t i = 0; i < rates.size() && i < table->size(); ++i) {
+		total += rates[i];
+		if (rates[i] > 0) order.push_back(i);
+	}
+	std::sort(order.begin(), order.end(), [&rates](std::size_t a, std::size_t b) {
+		return rates[a] > rates[b];
+	});
+	std::string text = TextFormat("Reactions %zu/s", total);
+	for (std::size_t i = 0; i < order.size() && i < 2; ++i)
+		text += TextFormat("%s %s %zu", i == 0 ? ":" : ",",
+						   table->at(order[i]).label.c_str(), rates[order[i]]);
+	return text;
+}
+
 const Hud &Hud::drawOverlay(const Frame &frame) const {
 	const Settings::World &config = frame.world.getConfig();
 	const std::string	   world =
@@ -55,11 +77,18 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 		TextFormat("Chunks %zu (%zu awake)%s", frame.world.getChunkCount(),
 				   frame.world.getAwakeChunkCount(),
 				   frame.world.isChunkLimitHit() ? ", limit reached" : ""),
+		reactionText(frame),
+		TextFormat("Water total %zu (water, vapour, cloud, ice, snow)",
+				   frame.world.countWater()),
+		frame.world.getClampedCount() > 0
+			? TextFormat("Temperatures clamped: %zu last tick",
+						 frame.world.getClampedCount())
+			: std::string("Temperatures OK"),
 		world,
 		TextFormat("Seed %d", static_cast<int>(config.seed)),
 		std::string("Compute: CPU (GPU compute ") +
 			(frame.gpuCompute ? "available)" : "unavailable)"),
-		"Space pause  . step  Tab settings  Esc menu  F3 hide",
+		"Space pause  . step  Tab settings  Esc menu  F3 hide  H heat  C cool",
 	};
 	int width = 0;
 	for (const std::string &line : lines)
@@ -72,7 +101,8 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 	float y = box.y + _margin / 2 + _lineGap / 2;
 	for (const std::string &line : lines) {
 		const bool warn = line.find("behind") != std::string::npos ||
-						  line.find("limit reached") != std::string::npos;
+						  line.find("limit reached") != std::string::npos ||
+						  line.find("clamped") != std::string::npos;
 		DrawText(line.c_str(), static_cast<int>(box.x + _margin),
 				 static_cast<int>(y), _fontSize, warn ? warnColor : textColor);
 		y += lineHeight;
@@ -120,10 +150,19 @@ const Hud &Hud::drawStatusBar(const Frame &frame) const {
 			 _fontSize, textColor);
 
 	const MaterialRegistry &materials = frame.world.getMaterials();
-	const std::string brush =
-		frame.brushMaterial < materials.size()
-			? materials.at(frame.brushMaterial).getName()
-			: std::string("-");
+	std::string brush = frame.brushMaterial < materials.size()
+							? materials.at(frame.brushMaterial).getName()
+							: std::string("-");
+	switch (frame.settings.brush.getTool()) {
+	case Settings::BrushTool::Heat:
+		brush = TextFormat("Heat +%.0f C/s", frame.settings.brush.heatRate);
+		break;
+	case Settings::BrushTool::Cool:
+		brush = TextFormat("Cool -%.0f C/s", frame.settings.brush.heatRate);
+		break;
+	case Settings::BrushTool::Paint:
+		break;
+	}
 	const std::string right = TextFormat(
 		"Brush %s   Zoom %.2fx   %s   %s",
 		brush.c_str(), frame.camera.getZoom(),

@@ -11,7 +11,7 @@
 namespace Heatmap {
 
 inline constexpr float minTemperature = -50.0f;
-inline constexpr float maxTemperature = 1500.0f;
+inline constexpr float maxTemperature = 2000.0f;
 inline constexpr float maxSpeed = 120.0f;
 inline constexpr float minDensityLog = -4.0f;
 inline constexpr float maxDensityLog = 1.0f;

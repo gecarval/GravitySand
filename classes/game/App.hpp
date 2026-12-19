@@ -9,6 +9,7 @@
 #include "MaterialRegistry.hpp"
 #include "Menus.hpp"
 #include "Notifications.hpp"
+#include "ReactionTable.hpp"
 #include "Object.hpp"
 #include "Settings.hpp"
 #include "SettingsPanel.hpp"
@@ -31,6 +32,7 @@ class App : public Object {
 	SimClock			   _clock;
 	Hud					   _hud;
 	MaterialRegistry	   _materials;
+	std::unique_ptr<ReactionTable> _reactions;
 	Brush				   _brush;
 	std::unique_ptr<World> _world;
 	std::unique_ptr<SettingsPanel> _panel;
@@ -45,12 +47,16 @@ class App : public Object {
 
 	static constexpr const char *_settingsPath = "config/settings.json";
 	static constexpr const char *_materialsPath = "config/materials.json";
+	static constexpr const char *_reactionsPath = "config/reactions.json";
 	static constexpr float		 _paletteMargin = 8.0f;
 	static constexpr raylib::Color _background = raylib::Color(3, 3, 10, 255);
 
 	App &applySettings();
 	App &settingChanged(const Settings::Entry *entry);
 	App &loadMaterials();
+	App &loadReactions();
+	App &pushWarnings(const std::string &prefix,
+					  const std::vector<std::string> &warnings);
 	App &selectMaterialWithKeys();
 	App &placePalette();
 	App &startWorld();

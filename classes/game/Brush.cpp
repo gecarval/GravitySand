@@ -61,6 +61,25 @@ Brush &Brush::stamp(World &world, const Settings::Brush &brush,
 	return *this;
 }
 
+// The heat and cool tools change the temperature of every particle under
+// the brush by the heat rate per second, whatever the spray density.
+Brush &Brush::heat(World &world, const Settings::Brush &brush,
+				   raylib::Vector2 centre, float celsius) {
+	const std::int32_t middleX = static_cast<std::int32_t>(std::floor(centre.x));
+	const std::int32_t middleY = static_cast<std::int32_t>(std::floor(centre.y));
+	const std::int32_t reach =
+		static_cast<std::int32_t>(std::floor(brush.radius));
+	const float limit = brush.radius * brush.radius;
+	const bool	circle = brush.getShape() == Settings::BrushShape::Circle;
+	for (std::int32_t dy = -reach; dy <= reach; ++dy)
+		for (std::int32_t dx = -reach; dx <= reach; ++dx) {
+			if (circle && static_cast<float>(dx * dx + dy * dy) > limit)
+				continue;
+			world.addHeat(middleX + dx, middleY + dy, celsius);
+		}
+	return *this;
+}
+
 // A middle click (not a drag, which pans) takes the material under it.
 Brush &Brush::pickWithMiddleClick(const World			  &world,
 								  const CameraController &camera,
@@ -95,6 +114,14 @@ Brush &Brush::update(World &world, const CameraController &camera,
 	if (!_stroking) return *this;
 
 	const bool	erase = isErasing();
+	const Settings::BrushTool tool = settings.brush.getTool();
+	if (tool != Settings::BrushTool::Paint && !erase) {
+		const float sign = tool == Settings::BrushTool::Heat ? 1.0f : -1.0f;
+		heat(world, settings.brush, mouse,
+			 sign * settings.brush.heatRate * GetFrameTime());
+		_last = mouse;
+		return *this;
+	}
 	const float spacing = std::max(0.5f, settings.brush.radius * 0.5f);
 	const float distance = _last.Distance(mouse);
 	const int	stamps = std::max(1, static_cast<int>(std::ceil(distance / spacing)));
@@ -111,9 +138,13 @@ const Brush &Brush::drawPreview(const CameraController &camera,
 	const raylib::Vector2 centre(std::floor(mouse.x) + 0.5f,
 								 std::floor(mouse.y) + 0.5f);
 	const float			  line = 1.0f / camera.getZoom();
-	const raylib::Color	  color = isErasing()
-										  ? raylib::Color(230, 80, 80, 200)
-										  : raylib::Color(255, 255, 255, 160);
+	raylib::Color		  color = raylib::Color(255, 255, 255, 160);
+	if (isErasing())
+		color = raylib::Color(230, 80, 80, 200);
+	else if (brush.getTool() == Settings::BrushTool::Heat)
+		color = raylib::Color(255, 150, 40, 220);
+	else if (brush.getTool() == Settings::BrushTool::Cool)
+		color = raylib::Color(90, 200, 255, 220);
 	const float			  radius = std::floor(brush.radius) + 0.5f;
 	if (brush.getShape() == Settings::BrushShape::Circle)
 		DrawRing(centre, std::max(0.0f, brush.radius + 0.5f - line),

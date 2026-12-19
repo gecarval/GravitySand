@@ -26,6 +26,8 @@ SRC =	./classes/core/Object.cpp			\
 		./classes/game/Substance.cpp		\
 		./classes/game/MaterialRegistry.cpp	\
 		./classes/game/World.cpp			\
+		./classes/game/WorldThermal.cpp		\
+		./classes/game/ReactionTable.cpp	\
 		./classes/game/Brush.cpp			\
 		./classes/game/MaterialPalette.cpp	\
 		./classes/game/CameraController.cpp	\
@@ -79,6 +81,7 @@ debug:
 # Headless simulation tests (no window): grid invariants, edges, chunks,
 # determinism, sinking, levelling, gas bands. `make test SAN=1` adds ASan/UBSan.
 TEST_SRC = ./tests/sim_test.cpp ./classes/game/World.cpp \
+		   ./classes/game/WorldThermal.cpp ./classes/game/ReactionTable.cpp \
 		   ./classes/game/Substance.cpp ./classes/game/MaterialRegistry.cpp \
 		   ./classes/game/Random.cpp ./classes/game/Settings.cpp \
 		   ./classes/core/Object.cpp

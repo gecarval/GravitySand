@@ -33,6 +33,8 @@ class Brush : public Object {
 	Brush &stamp(World &world, const Settings::Brush &brush,
 				 raylib::Vector2 centre, bool erase, Notifications &notes);
 	Brush &warnOnce(Notifications &notes, const std::string &text);
+	Brush &heat(World &world, const Settings::Brush &brush,
+				raylib::Vector2 centre, float celsius);
 
   public:
 	Brush() noexcept;
