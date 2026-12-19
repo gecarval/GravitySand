@@ -24,6 +24,9 @@ struct Chunk {
 	std::vector<float>		  fieldX;
 	std::vector<float>		  fieldY;
 	std::vector<float>		  fieldPhi;
+	// Liquid pressure per cell (M11), kept between ticks as the warm start
+	// of the next solve; empty until the chunk first holds solved liquid.
+	std::vector<float>		  pressure;
 	std::uint64_t			  fieldTick;
 	bool					  hasField;
 	bool					  hasMass;

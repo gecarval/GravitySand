@@ -1116,6 +1116,9 @@ World &World::step(float dt, const Settings &settings) {
 	computeForces(context, settings);
 	_timings.forces = since(phase);
 	phase = Clock::now();
+	solvePressure(context, settings);
+	_timings.pressure = since(phase);
+	phase = Clock::now();
 	scanAll(context, settings);
 	applyBodyLoss();
 	_timings.scan = since(phase);

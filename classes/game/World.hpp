@@ -82,6 +82,7 @@ class World : public Object {
 		float gravity = 0.0f;
 		float bodies = 0.0f;
 		float forces = 0.0f;
+		float pressure = 0.0f;
 		float scan = 0.0f;
 		float heat = 0.0f;
 		float reactions = 0.0f;
@@ -230,6 +231,10 @@ class World : public Object {
 	// recomputed before every scan when the fluid model is Forces; empty
 	// otherwise. Only valid until the scan's removals.
 	std::vector<Force>									_forces;
+	// 1 for a liquid particle whose velocity solvePressure() set this tick
+	// (gravity, forces and pressure already integrated): the scan moves it
+	// with no further acceleration. Indexed like the pool; empty when off.
+	std::vector<std::uint8_t>							_pressured;
 	// Chunk textures live in a few large atlases, so chunks drawn with the
 	// same one batch into one draw call. Freed chunks give their slot back.
 	std::vector<Texture2D>								_atlases;
@@ -380,6 +385,8 @@ class World : public Object {
 	void			   loseMomentum(const Particle &particle, float x, float y);
 	World			  &applyBodyLoss();
 	World			  &computeForces(const StepContext &context,
+									 const Settings &settings);
+	World			  &solvePressure(const StepContext &context,
 									 const Settings &settings);
 	World			  &sortParticles();
 	World			  &dissolveBodies();

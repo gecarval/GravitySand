@@ -104,6 +104,7 @@ int Substance::fallDirection(const StepContext &context) const noexcept {
 
 bool Substance::fallWithGravity(World &world, std::size_t index,
 								const StepContext &context) const {
+	if (context.integrated) return world.travel(index, context, _properties, 0.0f, 0.0f);
 	return world.travel(index, context, _properties,
 						context.gravityX * _properties.gravityScale + context.forceX,
 						context.gravityY * _properties.gravityScale + context.forceY);

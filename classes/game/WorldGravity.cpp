@@ -545,6 +545,7 @@ World &World::applyForce(StepContext &local, std::size_t index,
 						 const Particle &particle) const {
 	local.forceX = 0.0f;
 	local.forceY = 0.0f;
+	local.integrated = index < _pressured.size() && _pressured[index] != 0;
 	if (index >= _forces.size()) return const_cast<World &>(*this);
 	const Force &force = _forces[index];
 	const Substance::Properties &properties =

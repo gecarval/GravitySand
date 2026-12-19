@@ -57,6 +57,9 @@ struct StepContext {
 	// acceleration as is (not scaled by gravityScale).
 	float forceX;
 	float forceY;
+	// M11: the velocity was already integrated by the pressure solve, so
+	// travel adds no acceleration (gravity, forces) this tick.
+	bool  integrated;
 };
 
 class Substance : public Object {

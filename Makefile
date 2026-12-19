@@ -30,6 +30,7 @@ SRC =	./classes/core/Object.cpp			\
 		./classes/game/WorldGravity.cpp		\
 		./classes/game/WorldBodies.cpp		\
 		./classes/game/WorldForces.cpp		\
+		./classes/game/WorldPressure.cpp	\
 		./classes/game/GravityField.cpp		\
 		./classes/game/GpuGravity.cpp		\
 		./classes/game/GpuHeat.cpp			\
@@ -109,7 +110,7 @@ debug:
 # determinism, sinking, levelling, gas bands. `make test SAN=1` adds ASan/UBSan.
 TEST_SRC = ./tests/sim_test.cpp ./classes/game/World.cpp \
 		   ./classes/game/WorldThermal.cpp ./classes/game/ReactionTable.cpp \
-		   ./classes/game/WorldGravity.cpp ./classes/game/WorldBodies.cpp ./classes/game/WorldForces.cpp ./classes/game/GravityField.cpp \
+		   ./classes/game/WorldGravity.cpp ./classes/game/WorldBodies.cpp ./classes/game/WorldForces.cpp ./classes/game/WorldPressure.cpp ./classes/game/GravityField.cpp \
 		   ./classes/game/WorldIO.cpp ./classes/game/Keymap.cpp \
 		   ./classes/game/Substance.cpp ./classes/game/MaterialRegistry.cpp \
 		   ./classes/game/Random.cpp ./classes/game/Settings.cpp \
