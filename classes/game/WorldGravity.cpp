@@ -21,11 +21,24 @@ bool isGasKind(const Substance &substance) {
 	return substance.getKind() == Substance::Kind::Gas;
 }
 
+// The nearest of 8 directions (0 = +x, 2 = +y), without atan2: the
+// borders between sectors sit at tan(22.5°) of the larger component.
 int sectorOf(float x, float y) {
-	float degrees = std::atan2(y, x) * 180.0f / std::numbers::pi_v<float>;
-	if (degrees < 0.0f) degrees += 360.0f;
-	return static_cast<int>(std::lround(degrees / 45.0f)) % 8;
+	constexpr float border = 0.41421356f;
+	const float		ax = std::abs(x);
+	const float		ay = std::abs(y);
+	if (ay <= border * ax) return x >= 0.0f ? 0 : 4;
+	if (ax <= border * ay) return y > 0.0f ? 2 : 6;
+	if (x > 0.0f) return y > 0.0f ? 1 : 7;
+	return y > 0.0f ? 3 : 5;
 }
+
+// Unit vectors of the 8 directions.
+constexpr float diagonal = 0.70710678f;
+constexpr float sectorX[8] = {1.0f, diagonal, 0.0f, -diagonal,
+							  -1.0f, -diagonal, 0.0f, diagonal};
+constexpr float sectorY[8] = {0.0f, diagonal, 1.0f, diagonal,
+							  0.0f, -diagonal, -1.0f, -diagonal};
 
 } // namespace
 
@@ -384,7 +397,32 @@ GravityField::Sample World::sampleField(float x, float y) const {
 	const float		   tx = fx - static_cast<float>(bx);
 	const float		   ty = fy - static_cast<float>(by);
 	GravityField::Sample result;
-	float				 weights = 0.0f;
+	// Usually all four blocks are in one chunk: one lookup, four reads.
+	const std::int64_t chunkX = (bx * _blockSize) >> _shift;
+	const std::int64_t chunkY = (by * _blockSize) >> _shift;
+	const std::int64_t lbx = bx - chunkX * _blocks;
+	const std::int64_t lby = by - chunkY * _blocks;
+	if (lbx < _blocks - 1 && lby < _blocks - 1) {
+		const Chunk *chunk = findChunk(static_cast<std::int32_t>(chunkX),
+									   static_cast<std::int32_t>(chunkY));
+		if (chunk != nullptr && chunk->hasField) {
+			const std::size_t i = static_cast<std::size_t>(lby * _blocks + lbx);
+			const std::size_t row = static_cast<std::size_t>(_blocks);
+			const float		  w00 = (1.0f - tx) * (1.0f - ty);
+			const float		  w10 = tx * (1.0f - ty);
+			const float		  w01 = (1.0f - tx) * ty;
+			const float		  w11 = tx * ty;
+			const auto blend = [&](const std::vector<float> &f) {
+				return w00 * f[i] + w10 * f[i + 1] + w01 * f[i + row] +
+					   w11 * f[i + row + 1];
+			};
+			result.x = blend(chunk->fieldX);
+			result.y = blend(chunk->fieldY);
+			result.potential = blend(chunk->fieldPhi);
+			return result;
+		}
+	}
+	float weights = 0.0f;
 	for (int corner = 0; corner < 4; ++corner) {
 		const int	dx = corner & 1;
 		const int	dy = corner >> 1;
@@ -436,11 +474,12 @@ int World::chooseDown(Particle &particle, float x, float y,
 					  bool remember) const noexcept {
 	int chosen = sectorOf(x, y);
 	if (particle.hasDown() && particle.down() != chosen) {
-		float degrees = std::atan2(y, x) * 180.0f / std::numbers::pi_v<float>;
-		float apart = std::abs(degrees - particle.down() * 45.0f);
-		apart = std::fmod(apart, 360.0f);
-		if (apart > 180.0f) apart = 360.0f - apart;
-		if (apart <= 22.5f + _directionSlack) chosen = particle.down();
+		// Within 22.5° + slack of the old direction: compare cosines.
+		static const float keep = std::cos(
+			(22.5f + _directionSlack) * std::numbers::pi_v<float> / 180.0f);
+		const int	old = particle.down();
+		const float length = std::hypot(x, y);
+		if (x * sectorX[old] + y * sectorY[old] >= keep * length) chosen = old;
 	}
 	if (remember) particle.setDown(chosen);
 	return chosen;
