@@ -1,14 +1,14 @@
 # Handoff: where the falling-sand engine stands
 
-Branch `feat/falling-sand-engine`. M0 to M5 from `docs/ROADMAP.md` are done
+Branch `feat/falling-sand-engine`. M0 to M6 from `docs/ROADMAP.md` are done
 (M5 without its "later" items); the roadmap has the full decisions and edge
-cases per milestone. Next is **M6: tools, persistence and polish**, or the
-M5 "later" items (GPU tree build, GPU CA, multithreaded scan).
+cases per milestone. What's left is the M5 "later" list: a multithreaded
+scan (the biggest cost at 1M particles), the GPU tree build and the GPU CA.
 
 ## Run and test
 
 - `make run`: build and start. `make test`: headless simulation tests
-  (`tests/sim_test.cpp`), `make test SAN=1` with ASan/UBSan (slow, ~3 min);
+  (`tests/sim_test.cpp`), `make test SAN=1` with ASan/UBSan (slow, ~5 min);
   `make gputest` and `make bench` use a headless EGL context
   (`tests/HeadlessGL.hpp`), no window. `make PROFILE=1` for Tracy (do a
   `make fclean` when switching, make doesn't track flags).
@@ -45,6 +45,10 @@ M5 "later" items (GPU tree build, GPU CA, multithreaded scan).
   `heatChunks`), reactions (`react`, `tryReaction`, `convert`), `addHeat`
   (heat brush) and `countWater`. A tick is gravity → scan → heat →
   reactions → despawn → settle.
+- `WorldIO.cpp`: world files (`save`, `readFile`, `restore`), stroke undo
+  (`beginStroke` / `endStroke` / `undo`, snapshots per chunk) and particle
+  tracking for the inspector.
+- `Keymap`: action → key binding, stored in `settings.json` under `"keys"`.
 - `GravityField`: flat Barnes–Hut quadtree over point masses (`build`, `at`,
   `direct` for tests).
 - `WorldGravity.cpp`: the `World` side of gravity. Block masses and fields
@@ -119,6 +123,19 @@ M5 "later" items (GPU tree build, GPU CA, multithreaded scan).
 - M5 in the game window (Compute dropdown, GPU on raylib's GL 3.3 context
   through the ARB extensions) is untested: only the headless 4.3 context
   ran the shader.
+
+## M6 things that bit us (don't undo them)
+
+- Never iterate `_chunks` directly where the order changes a result; use
+  `sortedChunks()`. The hash map's order depends on insertion history, and
+  a loaded world (chunks created in another order) drifted from the saved
+  one until this was fixed.
+- `restore()` must put back the `still` counters after placing everything:
+  `place()` wakes the neighbours of each particle it puts down.
+- `remove()` keeps `_tracked` valid (it's swap-remove); any new way of
+  moving particles between pool slots must do the same.
+- New members of `World` go after `_compareCompute` in the header or
+  `-Werror=reorder` trips on the constructor's initialiser list.
 
 ## M5 things that bit us (don't undo them)
 

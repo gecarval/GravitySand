@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <unordered_map>
@@ -67,6 +68,34 @@ class World : public Object {
 		float		compareError = 0.0f;
 	};
 
+	// Everything a world file holds. Particles refer to materials by index
+	// into `materials` (names), so a reordered materials.json still loads.
+	struct SavedWorld {
+		struct ChunkState {
+			std::int32_t x;
+			std::int32_t y;
+			std::int32_t awake;
+			std::int32_t emptyTicks;
+			std::int32_t heat;
+		};
+		std::string						settings;
+		std::vector<std::string>		materials;
+		std::uint64_t					tick = 0;
+		std::uint8_t					parity = 0;
+		std::uint64_t					random[4] = {};
+		std::vector<GravityField::Mass> attractors;
+		std::vector<ChunkState>			chunks;
+		std::vector<Particle>			particles;
+	};
+
+	struct RestoreResult {
+		std::size_t restored = 0;
+		std::size_t unknownMaterial = 0;
+		std::size_t dropped = 0;
+		std::vector<std::string> missingMaterials;
+	};
+
+	static constexpr std::size_t npos = static_cast<std::size_t>(-1);
 	static constexpr float absoluteZero = -273.15f;
 	static constexpr float maxTemperature = 100000.0f;
 
@@ -128,6 +157,17 @@ class World : public Object {
 	ComputeStatus										_compute;
 	Settings::Compute									_computeMode;
 	bool												_compareCompute;
+	struct ChunkSnapshot {
+		std::int32_t		  x;
+		std::int32_t		  y;
+		std::vector<Particle> particles;
+	};
+	std::vector<std::vector<ChunkSnapshot>>				_undo;
+	std::vector<ChunkSnapshot>							_stroke;
+	bool												_recording;
+	std::size_t											_tracked;
+	std::vector<float>									_trackTemperature;
+	std::vector<float>									_trackSpeed;
 
 	static constexpr int   _wakeTicks = 3;
 	static constexpr int   _freeAfterTicks = 600;
@@ -147,6 +187,9 @@ class World : public Object {
 	static constexpr std::uint64_t _fieldRefreshTicks = 30;
 	static constexpr float		 _directionSlack = 7.5f;
 	static constexpr std::size_t _gpuMinSamples = 2048;
+	static constexpr std::size_t _maxUndo = 32;
+	static constexpr std::size_t _maxUndoParticles = 4000000;
+	static constexpr std::size_t _historyLength = 600;
 
 	static std::uint64_t key(std::int32_t chunkX, std::int32_t chunkY) noexcept;
 	Chunk			   *findChunk(std::int32_t chunkX, std::int32_t chunkY) const;
@@ -167,9 +210,12 @@ class World : public Object {
 	World			  &fillDisk(std::size_t material, raylib::Vector2 centre,
 								float inner, float outer);
 	World			  &fillRect(std::size_t material, raylib::Rectangle area);
+	World &fillWhere(std::size_t material, raylib::Rectangle area,
+					 const std::function<bool(float, float)> &inside);
 	StepContext		   contextFor(float dt, const Settings &settings);
 	float			   groundHeight(float upX, float upY) const;
 	std::vector<Chunk *> awakeChunksInOrder(const StepContext &context) const;
+	std::vector<Chunk *> sortedChunks() const;
 	World			  &scan(Chunk &chunk, const StepContext &context);
 	World			  &despawnFar();
 	World			  &settleChunks();
@@ -193,6 +239,9 @@ class World : public Object {
 							   float heat);
 	World			  &flash(std::int32_t x, std::int32_t y);
 	World			  &removeDuringReactions(std::size_t index, std::size_t start);
+	World			  &recordChunk(std::int32_t chunkX, std::int32_t chunkY);
+	bool			   insertRaw(const Particle &particle);
+	World			  &recordTracked();
 	World			  &prepareGravity(const Settings &settings);
 	World			  &aggregateMass(Chunk &chunk, float gasMass);
 	World			  &evaluateFields();
@@ -227,6 +276,23 @@ class World : public Object {
 				bool replace);
 	bool  erase(std::int32_t x, std::int32_t y);
 	bool  addHeat(std::int32_t x, std::int32_t y, float celsius);
+
+	bool		 save(const std::string &path, const std::string &settingsText,
+					  std::string &error) const;
+	static bool	 readFile(const std::string &path, SavedWorld &saved,
+						  std::string &error);
+	RestoreResult restore(const SavedWorld &saved);
+
+	World		&beginStroke();
+	World		&endStroke();
+	bool		 undo();
+	std::size_t	 getUndoDepth() const noexcept;
+
+	bool		 track(std::int32_t x, std::int32_t y);
+	World		&untrack() noexcept;
+	const Particle *getTracked() const noexcept;
+	const std::vector<float> &getTrackedTemperature() const noexcept;
+	const std::vector<float> &getTrackedSpeed() const noexcept;
 
 	World &addAttractor(float x, float y, float mass);
 	bool   removeAttractorNear(float x, float y, float radius);

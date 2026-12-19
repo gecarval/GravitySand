@@ -22,6 +22,8 @@ class Hud : public Object {
 		std::size_t				brushMaterial;
 		bool					gpuCompute;
 		std::string				gpuError;
+		bool					showHelp;
+		bool					following;
 	};
 
 	static constexpr float barHeight = 24.0f;
@@ -41,6 +43,8 @@ class Hud : public Object {
 	const Hud  &drawOverlay(const Frame &frame) const;
 	const Hud  &drawStatusBar(const Frame &frame) const;
 	const Hud  &drawLegend(const Frame &frame) const;
+	const Hud  &drawHelp(const Frame &frame) const;
+	const Hud  &drawInspector(const Frame &frame) const;
 
   public:
 	Hud() = default;

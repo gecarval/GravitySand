@@ -68,14 +68,14 @@ World &World::evaluateFields() {
 	PROFILE_ZONE("evaluateFields");
 	const std::size_t blocks = static_cast<std::size_t>(_blocks) * _blocks;
 	std::vector<Chunk *> due;
-	for (const auto &[id, chunk] : _chunks) {
+	for (Chunk *chunk : sortedChunks()) {
 		if (chunk->count == 0) continue;
 		const std::uint64_t stagger =
 			static_cast<std::uint64_t>(static_cast<std::uint32_t>(
 				chunk->chunkX * 73856093 ^ chunk->chunkY * 19349663));
 		const bool refresh = (_tick + stagger) % _fieldRefreshTicks == 0;
 		if (chunk->awake > 0 || !chunk->hasField || refresh)
-			due.push_back(chunk.get());
+			due.push_back(chunk);
 	}
 	for (Chunk *chunk : due) {
 		chunk->fieldX.resize(blocks);
@@ -196,14 +196,16 @@ World &World::findSurfacePotential() {
 		float phi;
 		float weight;
 		float pull;
-		bool  operator<(const Ground &other) const { return phi < other.phi; }
+		bool  operator<(const Ground &other) const {
+			return phi != other.phi ? phi < other.phi : pull < other.pull;
+		}
 	};
 	std::vector<Ground> ground;
 	float		deepest = 0.0f;
 	float		deepestPull = 0.0f;
 	bool		any = false;
 	const float size = static_cast<float>(_blockSize);
-	for (const auto &[id, chunk] : _chunks) {
+	for (Chunk *chunk : sortedChunks()) {
 		if (!chunk->hasField || !chunk->hasMass) continue;
 		for (std::size_t block = 0; block < chunk->fieldPhi.size(); ++block) {
 			const float x = static_cast<float>(chunk->chunkX * _size) +
@@ -262,11 +264,12 @@ World &World::prepareGravity(const Settings &settings) {
 	_compareCompute = settings.debug.compareCompute;
 	_masses.clear();
 	if (gravity.nbody) {
-		for (const auto &[id, chunk] : _chunks)
+		const std::vector<Chunk *> chunks = sortedChunks();
+		for (Chunk *chunk : chunks)
 			if (chunk->awake > 0 || !chunk->hasMass)
 				aggregateMass(*chunk, gravity.gasMass);
 		const float size = static_cast<float>(_size);
-		for (const auto &[id, chunk] : _chunks)
+		for (Chunk *chunk : chunks)
 			for (std::size_t block = 0; block < chunk->blockMass.size(); ++block)
 				if (chunk->blockMass[block] > 0.0f)
 					_masses.push_back(GravityField::Mass{

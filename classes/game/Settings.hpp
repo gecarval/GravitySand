@@ -1,6 +1,7 @@
 #ifndef SETTINGS_HPP
 #define SETTINGS_HPP
 
+#include "Keymap.hpp"
 #include "Object.hpp"
 
 #include <cstddef>
@@ -16,7 +17,14 @@ class Settings : public Object {
   public:
 	enum class WorldMode : std::size_t { Fixed, Infinite };
 	enum class Edge : std::size_t { Wall, Void, Wrap };
-	enum class Preset : std::size_t { Empty, FlatGround, Planet };
+	enum class Preset : std::size_t {
+		Empty,
+		FlatGround,
+		Planet,
+		Hourglass,
+		Volcano,
+		Rain
+	};
 
 	struct Time {
 		float tickRate = 60.0f;
@@ -101,7 +109,7 @@ class Settings : public Object {
 	};
 
 	enum class BrushShape : std::size_t { Circle, Square };
-	enum class BrushTool : std::size_t { Paint, Heat, Cool };
+	enum class BrushTool : std::size_t { Paint, Heat, Cool, Inspect };
 
 	struct Brush {
 		std::size_t tool = 0;
@@ -175,6 +183,7 @@ class Settings : public Object {
 	Render	   render;
 	Brush	brush;
 	Debug	debug;
+	Keymap	keys;
 
   private:
 	std::vector<Section>  _sections;
@@ -210,8 +219,13 @@ class Settings : public Object {
 	Settings &reset(Section &section);
 	Settings &addListener(const Listener &listener);
 
-	LoadResult load(const std::string &path);
-	bool	   save(const std::string &path, std::string &error) const;
+	LoadResult	load(const std::string &path);
+	bool		save(const std::string &path, std::string &error) const;
+	// The same as JSON text; `only` limits it to some sections (a saved
+	// world carries the physics sections, not the viewer's preferences).
+	LoadResult	loadText(const std::string &text,
+						 const std::vector<std::string> &only = {});
+	std::string dumpText(const std::vector<std::string> &only = {}) const;
 
 	std::string_view className() const noexcept override;
 };

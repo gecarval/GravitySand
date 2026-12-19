@@ -11,3 +11,6 @@ config/reactions.json.tmp
 config/materials.json.tmp
 bench
 gpu_test
+saves/
+*.gsnd.tmp
+sim_test_world.gsnd

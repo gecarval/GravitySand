@@ -27,7 +27,8 @@ World::World(const Settings::World &config, const MaterialRegistry &materials,
 	  _uniformStrength(0.0f), _uniformDown(2), _gMin(0.0f),
 	  _phiSurface(0.0f), _gSurface(0.0f), _tick(0), _fieldEvaluations(0), _gravityMs(0.0f),
 	  _blocks(config.getChunkCells() / _blockSize), _evaluator(nullptr),
-	  _computeMode(Settings::Compute::Auto), _compareCompute(false) {
+	  _computeMode(Settings::Compute::Auto), _compareCompute(false),
+	  _recording(false), _tracked(npos) {
 	_particles.reserve(_capacity);
 	_isWater.assign(_materials.size(), 0);
 	for (const char *name : {"Water", "Water vapour", "Cloud", "Ice", "Snow"}) {
@@ -308,6 +309,10 @@ bool World::travel(std::size_t index, const StepContext &context,
 World &World::remove(std::size_t index) {
 	unplace(_particles[index]);
 	const std::size_t last = _particles.size() - 1;
+	if (_tracked == index)
+		_tracked = npos;
+	else if (_tracked == last)
+		_tracked = index;
 	if (index != last) {
 		_particles[index] = _particles[last];
 		const Particle &moved = _particles[index];
@@ -338,6 +343,7 @@ World::Spawn World::spawn(std::size_t material, std::int32_t x,
 	if (material >= _materials.size()) return Spawn::Outside;
 	if (isFixed() && !contains(raylib::Vector2(x + 0.5f, y + 0.5f)))
 		return Spawn::Outside;
+	if (_recording) recordChunk(x >> _shift, y >> _shift);
 	const Target target = resolve(x, y);
 	if (target.cell == Cell::Blocked) {
 		_chunkLimitHit = true;
@@ -372,6 +378,7 @@ bool World::erase(std::int32_t x, std::int32_t y) {
 	if (chunk == nullptr) return false;
 	const std::int32_t index = chunk->cells[local(x, y)];
 	if (index < 0) return false;
+	if (_recording) recordChunk(x >> _shift, y >> _shift);
 	remove(static_cast<std::size_t>(index));
 	chunk->awake = _wakeTicks;
 	return true;
@@ -421,28 +428,118 @@ World &World::fillDisk(std::size_t material, raylib::Vector2 centre,
 	return *this;
 }
 
+World &World::fillWhere(std::size_t material, raylib::Rectangle area,
+						const std::function<bool(float, float)> &inside) {
+	if (material == MaterialRegistry::npos) return *this;
+	const std::int32_t left = static_cast<std::int32_t>(std::floor(area.x));
+	const std::int32_t top = static_cast<std::int32_t>(std::floor(area.y));
+	const std::int32_t right =
+		static_cast<std::int32_t>(std::floor(area.x + area.width));
+	const std::int32_t bottom =
+		static_cast<std::int32_t>(std::floor(area.y + area.height));
+	for (std::int32_t y = top; y < bottom; ++y)
+		for (std::int32_t x = left; x < right; ++x)
+			if (inside(x + 0.5f, y + 0.5f)) spawn(material, x, y, false);
+	return *this;
+}
+
+// Starting scenes, laid out in the start area (the whole world when Fixed).
+// The gravity each one needs is set by the app when the world starts.
 World &World::spawnPreset() {
 	const raylib::Rectangle area = getStartArea();
 	const std::size_t		sand = _materials.find("Sand");
 	const std::size_t		stone = _materials.find("Stone");
-	switch (_config.getPreset()) {
-	case Settings::Preset::Empty:
-		break;
-	case Settings::Preset::FlatGround: {
+	const std::size_t		glass = _materials.find("Glass");
+	const std::size_t		water = _materials.find("Water");
+	const std::size_t		lava = _materials.find("Lava");
+	const std::size_t		cloud = _materials.find("Cloud");
+	const float				floor = area.y + area.height;
+	const float				centreX = area.x + area.width / 2;
+	const auto ground = [&](float depth) {
 		constexpr float bed = 2.0f;
-		const float		depth = std::floor(area.height * 0.25f);
-		const float		floor = area.y + area.height;
 		fillRect(stone, raylib::Rectangle(area.x, floor - bed, area.width, bed));
 		fillRect(sand, raylib::Rectangle(area.x, floor - depth, area.width,
 										 depth - bed));
+	};
+	switch (_config.getPreset()) {
+	case Settings::Preset::Empty:
 		break;
-	}
+	case Settings::Preset::FlatGround:
+		ground(std::floor(area.height * 0.25f));
+		break;
 	case Settings::Preset::Planet: {
-		const raylib::Vector2 centre(area.x + area.width / 2,
-									 area.y + area.height / 2);
+		const raylib::Vector2 centre(centreX, area.y + area.height / 2);
 		const float radius = std::min(area.width, area.height) * 0.25f;
 		fillDisk(stone, centre, 0.0f, radius);
 		fillDisk(sand, centre, radius, radius * 1.25f);
+		fillDisk(water, centre, radius * 1.25f, radius * 1.32f);
+		break;
+	}
+	case Settings::Preset::Hourglass: {
+		// Two glass cones meeting at a two-cell neck, sand in the top one.
+		const float top = area.y + area.height * 0.08f;
+		const float bottom = area.y + area.height * 0.92f;
+		const float middle = (top + bottom) / 2;
+		const float wide = std::min(area.width * 0.2f, (bottom - top) * 0.4f);
+		constexpr float neck = 1.5f;
+		constexpr float wall = 2.0f;
+		const auto half = [&](float y) {
+			return neck + (wide - neck) * std::abs(y - middle) / (middle - top);
+		};
+		const raylib::Rectangle box(centreX - wide - wall - 1, top - wall,
+									2 * (wide + wall + 1), bottom - top + 2 * wall);
+		fillWhere(glass, box, [&](float x, float y) {
+			const float d = std::abs(x - centreX);
+			const bool	cap = (y < top && y >= top - wall) ||
+							 (y > bottom && y <= bottom + wall);
+			return (y >= top && y <= bottom && d >= half(y) &&
+					d < half(y) + wall) ||
+				   (cap && d < wide + wall);
+		});
+		fillWhere(sand, box, [&](float x, float y) {
+			return y > top + 2 && y < middle - 4 &&
+				   std::abs(x - centreX) < half(y) - 0.5f;
+		});
+		break;
+	}
+	case Settings::Preset::Volcano: {
+		// A stone cone with a lava chamber and vent, and a lake beside it.
+		const float depth = std::floor(area.height * 0.12f);
+		ground(depth);
+		const float base = floor - depth;
+		const float height = area.height * 0.45f;
+		const float halfWidth = area.width * 0.25f;
+		const float peak = base - height;
+		const raylib::Rectangle cone(centreX - halfWidth, peak, 2 * halfWidth,
+									 height);
+		fillWhere(stone, cone, [&](float x, float y) {
+			return std::abs(x - centreX) < halfWidth * (y - peak) / height;
+		});
+		fillWhere(lava, cone, [&](float x, float y) {
+			const float chamberY = base - height * 0.15f;
+			const float dx = (x - centreX) / (halfWidth * 0.35f);
+			const float dy = (y - chamberY) / (height * 0.12f);
+			const bool	chamber = dx * dx + dy * dy < 1.0f;
+			const bool	vent = std::abs(x - centreX) < 2.5f && y > peak + 3;
+			return chamber || vent;
+		});
+		const float lakeLeft = centreX + halfWidth + 4;
+		const float lakeWidth = area.x + area.width - lakeLeft;
+		if (lakeWidth > 8)
+			fillRect(water, raylib::Rectangle(lakeLeft, base - depth * 0.8f,
+											  lakeWidth, depth * 0.8f));
+		break;
+	}
+	case Settings::Preset::Rain: {
+		// Ground and a pond, with a cloud layer up at the cloud band.
+		const float depth = std::floor(area.height * 0.15f);
+		ground(depth);
+		fillRect(water, raylib::Rectangle(area.x + area.width * 0.6f,
+										  floor - depth - 6, area.width * 0.25f,
+										  6));
+		const float cloudBase = std::max(area.y + 4, floor - depth - 90);
+		fillRect(cloud, raylib::Rectangle(area.x + area.width * 0.15f,
+										  cloudBase - 8, area.width * 0.7f, 8));
 		break;
 	}
 	}
@@ -554,13 +651,26 @@ float World::groundHeight(float upX, float upY) const {
 	return highest;
 }
 
+// Chunks by row, then column: the hash map's order depends on its history,
+// and anything summed or scanned across chunks must not, or a loaded world
+// would drift from the one that was saved.
+std::vector<Chunk *> World::sortedChunks() const {
+	std::vector<Chunk *> chunks;
+	chunks.reserve(_chunks.size());
+	for (const auto &[id, chunk] : _chunks) chunks.push_back(chunk.get());
+	std::sort(chunks.begin(), chunks.end(), [](const Chunk *a, const Chunk *b) {
+		return a->chunkY != b->chunkY ? a->chunkY < b->chunkY
+									  : a->chunkX < b->chunkX;
+	});
+	return chunks;
+}
+
 // Downstream chunks go first, so a falling column moves as one piece. With
 // a gravity field "downstream" is the lower potential at the chunk centre.
 std::vector<Chunk *>
 World::awakeChunksInOrder(const StepContext &context) const {
-	std::vector<Chunk *> chunks;
-	for (const auto &[id, chunk] : _chunks)
-		if (chunk->awake > 0) chunks.push_back(chunk.get());
+	std::vector<Chunk *> chunks = sortedChunks();
+	std::erase_if(chunks, [](const Chunk *chunk) { return chunk->awake <= 0; });
 	if (_fieldMode) {
 		const float half = static_cast<float>(_size) * 0.5f;
 		std::vector<std::pair<float, Chunk *>> keyed;
@@ -582,7 +692,7 @@ World::awakeChunksInOrder(const StepContext &context) const {
 	if (!context.hasDown) return chunks;
 	const float gx = context.gravityX;
 	const float gy = context.gravityY;
-	std::sort(chunks.begin(), chunks.end(),
+	std::stable_sort(chunks.begin(), chunks.end(),
 			  [gx, gy](const Chunk *a, const Chunk *b) {
 				  return a->chunkX * gx + a->chunkY * gy >
 						 b->chunkX * gx + b->chunkY * gy;
@@ -680,6 +790,7 @@ World &World::step(float dt, const Settings &settings) {
 	}
 	_timings.settle = since(phase);
 	_timings.total = since(start);
+	recordTracked();
 	PROFILE_PLOT("particles", static_cast<int64_t>(_particles.size()));
 	PROFILE_PLOT("stepped", static_cast<int64_t>(_stepped));
 	return *this;

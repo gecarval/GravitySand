@@ -30,6 +30,8 @@ SRC =	./classes/core/Object.cpp			\
 		./classes/game/WorldGravity.cpp		\
 		./classes/game/GravityField.cpp		\
 		./classes/game/GpuGravity.cpp		\
+		./classes/game/WorldIO.cpp			\
+		./classes/game/Keymap.cpp			\
 		./classes/game/ReactionTable.cpp	\
 		./classes/game/Brush.cpp			\
 		./classes/game/MaterialPalette.cpp	\
@@ -104,6 +106,7 @@ debug:
 TEST_SRC = ./tests/sim_test.cpp ./classes/game/World.cpp \
 		   ./classes/game/WorldThermal.cpp ./classes/game/ReactionTable.cpp \
 		   ./classes/game/WorldGravity.cpp ./classes/game/GravityField.cpp \
+		   ./classes/game/WorldIO.cpp ./classes/game/Keymap.cpp \
 		   ./classes/game/Substance.cpp ./classes/game/MaterialRegistry.cpp \
 		   ./classes/game/Random.cpp ./classes/game/Settings.cpp \
 		   ./classes/core/Object.cpp

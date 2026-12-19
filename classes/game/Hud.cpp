@@ -22,6 +22,126 @@ const Hud &Hud::draw(const Frame &frame) const {
 	if (frame.settings.debug.overlay) drawOverlay(frame);
 	drawLegend(frame);
 	if (frame.settings.debug.statusBar) drawStatusBar(frame);
+	drawInspector(frame);
+	if (frame.showHelp) drawHelp(frame);
+	return *this;
+}
+
+// Every mapped shortcut with its current key, plus the fixed mouse and
+// number-key controls.
+const Hud &Hud::drawHelp(const Frame &frame) const {
+	std::vector<std::pair<std::string, std::string>> rows;
+	for (std::size_t i = 0; i < Keymap::count; ++i) {
+		const auto action = static_cast<Keymap::Action>(i);
+		rows.emplace_back(frame.settings.keys.spec(action),
+						  Keymap::label(action));
+	}
+	rows.emplace_back("1-9, 0", "Pick a material (Paint tool)");
+	rows.emplace_back("Left mouse", "Paint / heat / cool / inspect");
+	rows.emplace_back("Shift + left", "Erase");
+	rows.emplace_back("Ctrl + wheel", "Brush radius");
+	rows.emplace_back("Wheel", "Zoom");
+	rows.emplace_back("Middle click", "Pick the material under the mouse");
+	rows.emplace_back("Right / middle drag", "Pan");
+	rows.emplace_back("Right click", "Attractor menu");
+	rows.emplace_back("Drop a .gsnd file", "Load that world");
+	const float lineHeight = _fontSize + _lineGap;
+	int			keyWidth = 0;
+	int			width = MeasureText("Shortcuts (remap them in "
+									"config/settings.json, \"keys\")",
+									_fontSize);
+	for (const auto &[key, label] : rows)
+		keyWidth = std::max(keyWidth, MeasureText(key.c_str(), _fontSize));
+	for (const auto &[key, label] : rows)
+		width = std::max(width, keyWidth + 20 +
+									MeasureText(label.c_str(), _fontSize));
+	const float height = (rows.size() + 2) * lineHeight + 2 * _margin;
+	const raylib::Rectangle box((GetScreenWidth() - width) / 2.0f - _margin,
+								std::max(_margin, (GetScreenHeight() - height) / 2),
+								width + 2 * _margin, height);
+	DrawRectangleRec(box, raylib::Color(20, 20, 26, 235));
+	DrawRectangleLinesEx(box, 1.0f, raylib::Color(90, 90, 110, 255));
+	float y = box.y + _margin;
+	DrawText("Shortcuts (remap them in config/settings.json, \"keys\")",
+			 static_cast<int>(box.x + _margin), static_cast<int>(y), _fontSize,
+			 textColor);
+	y += 2 * lineHeight;
+	for (const auto &[key, label] : rows) {
+		DrawText(key.c_str(), static_cast<int>(box.x + _margin),
+				 static_cast<int>(y), _fontSize, warnColor);
+		DrawText(label.c_str(), static_cast<int>(box.x + _margin + keyWidth + 20),
+				 static_cast<int>(y), _fontSize, textColor);
+		y += lineHeight;
+	}
+	return *this;
+}
+
+static void drawGraph(const std::vector<float> &values, raylib::Rectangle area,
+					  raylib::Color color, const char *title) {
+	DrawRectangleLinesEx(area, 1.0f, raylib::Color(70, 70, 85, 255));
+	if (values.empty()) return;
+	const auto [low, high] = std::minmax_element(values.begin(), values.end());
+	const float span = std::max(*high - *low, 1e-3f);
+	DrawText(TextFormat("%s %.1f (%.1f..%.1f)", title, values.back(), *low,
+						*high),
+			 static_cast<int>(area.x + 4), static_cast<int>(area.y + 2), 10,
+			 dimColor);
+	for (std::size_t i = 1; i < values.size(); ++i) {
+		const auto point = [&](std::size_t k) {
+			return raylib::Vector2(
+				area.x + area.width * static_cast<float>(k) / 599.0f,
+				area.y + area.height - 2 -
+					(area.height - 16) * (values[k] - *low) / span);
+		};
+		DrawLineV(point(i - 1), point(i), color);
+	}
+}
+
+// The inspected particle: what it is, where, and the last 10 s (600 ticks)
+// of its temperature and speed.
+const Hud &Hud::drawInspector(const Frame &frame) const {
+	const Particle *particle = frame.world.getTracked();
+	if (particle == nullptr) return *this;
+	const Substance &material = frame.world.getMaterials().at(particle->material);
+	const World::LocalGravity gravity = frame.world.gravityAtPoint(
+		particle->x + particle->offsetX, particle->y + particle->offsetY);
+	std::vector<std::string> lines = {
+		TextFormat("Inspecting: %s%s", material.getName().c_str(),
+				   frame.following ? " (camera follows)" : ""),
+		TextFormat("Cell (%d, %d)  offset (%.2f, %.2f)", particle->x,
+				   particle->y, particle->offsetX, particle->offsetY),
+		TextFormat("Velocity (%.1f, %.1f) cells/s",
+				   particle->velocityX, particle->velocityY),
+		TextFormat("%.1f C   %s", particle->temperature,
+				   frame.world.isAsleep(*particle) ? "asleep" : "awake"),
+		TextFormat("Gravity %.1f, height %.0f", gravity.strength,
+				   gravity.height),
+	};
+	if (material.hasLifetime())
+		lines.push_back(TextFormat("Life %.2f s", particle->life));
+	constexpr float width = 300.0f;
+	constexpr float graphHeight = 70.0f;
+	const float		lineHeight = _fontSize + _lineGap;
+	const float		height = lines.size() * lineHeight + 2 * graphHeight +
+						 4 * _margin;
+	const raylib::Rectangle box(GetScreenWidth() - width - 3 * _margin,
+								GetScreenHeight() - height - barHeight - 80.0f,
+								width + 2 * _margin, height);
+	DrawRectangleRec(box, panelColor);
+	float y = box.y + _margin;
+	for (const std::string &line : lines) {
+		DrawText(line.c_str(), static_cast<int>(box.x + _margin),
+				 static_cast<int>(y), _fontSize, textColor);
+		y += lineHeight;
+	}
+	y += _margin / 2;
+	drawGraph(frame.world.getTrackedTemperature(),
+			  raylib::Rectangle(box.x + _margin, y, width, graphHeight),
+			  raylib::Color(255, 140, 60, 255), "C");
+	y += graphHeight + _margin;
+	drawGraph(frame.world.getTrackedSpeed(),
+			  raylib::Rectangle(box.x + _margin, y, width, graphHeight),
+			  raylib::Color(90, 200, 255, 255), "cells/s");
 	return *this;
 }
 
@@ -130,7 +250,13 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 				   frame.world.getTimings().scan, frame.world.getTimings().heat,
 				   frame.world.getTimings().reactions,
 				   frame.world.getTimings().settle),
-		"Space pause  . step  Tab settings  Esc menu  F3 hide  H heat  C cool",
+		TextFormat("%s help  %s pause  %s settings  %s undo  %s/%s save/load",
+				   frame.settings.keys.spec(Keymap::Action::Help).c_str(),
+				   frame.settings.keys.spec(Keymap::Action::Pause).c_str(),
+				   frame.settings.keys.spec(Keymap::Action::Settings).c_str(),
+				   frame.settings.keys.spec(Keymap::Action::Undo).c_str(),
+				   frame.settings.keys.spec(Keymap::Action::QuickSave).c_str(),
+				   frame.settings.keys.spec(Keymap::Action::QuickLoad).c_str()),
 	};
 	int width = 0;
 	for (const std::string &line : lines)
@@ -205,6 +331,9 @@ const Hud &Hud::drawStatusBar(const Frame &frame) const {
 		break;
 	case Settings::BrushTool::Cool:
 		brush = TextFormat("Cool -%.0f C/s", frame.settings.brush.heatRate);
+		break;
+	case Settings::BrushTool::Inspect:
+		brush = "Inspect";
 		break;
 	case Settings::BrushTool::Paint:
 		break;

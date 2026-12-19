@@ -46,6 +46,8 @@ class App : public Object {
 	raylib::Vector2		   _menuAt;
 	raylib::Vector2		   _rightPress;
 	bool				   _rightClicking;
+	bool				   _showHelp;
+	bool				   _follow;
 	Scene				   _scene;
 	bool				   _pauseOpen;
 	bool				   _pausedBeforeMenu;
@@ -55,6 +57,8 @@ class App : public Object {
 	static constexpr const char *_settingsPath = "config/settings.json";
 	static constexpr const char *_materialsPath = "config/materials.json";
 	static constexpr const char *_reactionsPath = "config/reactions.json";
+	static constexpr const char *_savesDir = "saves";
+	static constexpr const char *_quickSavePath = "saves/quicksave.gsnd";
 	static constexpr float		 _paletteMargin = 8.0f;
 	static constexpr float		 _clickMaxDrag = 5.0f;
 	static constexpr float		 _attractorPickRadius = 20.0f;
@@ -74,6 +78,11 @@ class App : public Object {
 	App &closePauseMenu();
 	App &handleShortcuts();
 	App &buildWorldMenu();
+	App &applyScenarioGravity();
+	App &saveWorld(const std::string &path);
+	App &loadWorld(const std::string &path);
+	App &loadLatestWorld();
+	App &loadDroppedFiles();
 	bool updateWorldMenu(bool mouseOverUI);
 	App &updateFrame();
 	App &drawFrame();

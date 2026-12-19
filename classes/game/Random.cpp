@@ -49,3 +49,11 @@ std::uint32_t Random::below(std::uint32_t bound) noexcept {
 bool Random::chance(float probability) noexcept {
 	return unit() < probability;
 }
+
+void Random::getState(std::uint64_t state[4]) const noexcept {
+	for (int i = 0; i < 4; ++i) state[i] = _state[i];
+}
+
+void Random::setState(const std::uint64_t state[4]) noexcept {
+	for (int i = 0; i < 4; ++i) _state[i] = state[i];
+}

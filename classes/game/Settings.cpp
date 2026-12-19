@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 using Json = nlohmann::json;
 
@@ -92,7 +93,7 @@ Settings::Settings() {
 		.visible = isInfinite;
 	number(worldSection, "seed", "Seed", world.seed, 0, 9999999, 1);
 	choice(worldSection, "preset", "Starting preset", world.preset,
-		   {"Empty", "Flat ground", "Planet"});
+		   {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain"});
 	number(worldSection, "maxParticles", "Particle limit", world.maxParticles,
 		   10000, 4000000, 10000);
 
@@ -184,8 +185,8 @@ Settings::Settings() {
 		   render.showBands);
 
 	Section &brushSection = addSection("brush", "Brush");
-	choice(brushSection, "tool", "Tool (H heat, C cool, 1-0 paint)",
-		   brush.tool, {"Paint", "Heat", "Cool"});
+	choice(brushSection, "tool", "Tool (H heat, C cool, I inspect, 1-0 paint)",
+		   brush.tool, {"Paint", "Heat", "Cool", "Inspect"});
 	number(brushSection, "radius", "Radius (Ctrl + wheel)", brush.radius, 0.5f,
 		   64, 0.5f);
 	choice(brushSection, "shape", "Shape", brush.shape, {"Circle", "Square"});
@@ -413,14 +414,50 @@ static void readSection(Settings::Section &section, const Json &values,
 
 // Only the entries in the file change; a missing or broken file leaves the
 // defaults in place and the caller decides whether to warn.
+static void readKeys(Keymap &keys, const Json &values,
+					 std::vector<std::string> &warnings) {
+	if (!values.is_object()) {
+		warnings.push_back("keys: expected an object, kept defaults");
+		return;
+	}
+	for (const auto &[name, spec] : values.items()) {
+		std::size_t i = 0;
+		while (i < Keymap::count &&
+			   name != Keymap::key(static_cast<Keymap::Action>(i)))
+			++i;
+		if (i == Keymap::count) {
+			warnings.push_back("keys." + name + ": unknown action, ignored");
+			continue;
+		}
+		if (!spec.is_string() ||
+			!keys.set(static_cast<Keymap::Action>(i), spec.get<std::string>()))
+			warnings.push_back("keys." + name +
+							   ": not a key like \"F5\" or \"CTRL+Z\", kept " +
+							   keys.spec(static_cast<Keymap::Action>(i)));
+	}
+}
+
+static bool wanted(const std::vector<std::string> &only,
+				   const std::string			  &key) {
+	return only.empty() ||
+		   std::find(only.begin(), only.end(), key) != only.end();
+}
+
 Settings::LoadResult Settings::load(const std::string &path) {
-	LoadResult	  result;
 	std::ifstream file(path);
-	if (!file) return result;
+	if (!file) return LoadResult{};
+	std::stringstream buffer;
+	buffer << file.rdbuf();
+	return loadText(buffer.str());
+}
+
+Settings::LoadResult Settings::loadText(const std::string			   &text,
+										const std::vector<std::string> &only) {
+	LoadResult result;
 	result.found = true;
 	Json json;
 	try {
-		json = Json::parse(file);
+		json = Json::parse(text);
 	} catch (const Json::parse_error &error) {
 		result.warnings.push_back(std::string("not valid JSON: ") +
 								  error.what());
@@ -432,6 +469,11 @@ Settings::LoadResult Settings::load(const std::string &path) {
 	}
 	result.parsed = true;
 	for (const auto &[key, values] : json.items()) {
+		if (!wanted(only, key)) continue;
+		if (key == "keys") {
+			readKeys(keys, values, result.warnings);
+			continue;
+		}
 		Section *section = findSection(key);
 		if (section == nullptr)
 			result.warnings.push_back(key + ": unknown section, ignored");
@@ -458,13 +500,26 @@ static Json writeEntry(const Settings::Entry &entry) {
 
 // Written to a temporary file first so a crash mid-write never leaves a
 // half-written settings file behind.
-bool Settings::save(const std::string &path, std::string &error) const {
+std::string Settings::dumpText(const std::vector<std::string> &only) const {
 	Json json = Json::object();
 	for (const Section &section : _sections) {
+		if (!wanted(only, section.key)) continue;
 		Json &values = json[section.key] = Json::object();
 		for (const Entry &entry : section.entries)
 			values[entry.key] = writeEntry(entry);
 	}
+	if (wanted(only, "keys")) {
+		Json &values = json["keys"] = Json::object();
+		for (std::size_t i = 0; i < Keymap::count; ++i) {
+			const auto action = static_cast<Keymap::Action>(i);
+			values[Keymap::key(action)] = keys.spec(action);
+		}
+	}
+	return json.dump(2);
+}
+
+bool Settings::save(const std::string &path, std::string &error) const {
+	const std::string text = dumpText();
 	const std::filesystem::path target(path);
 	const std::filesystem::path temporary = target.string() + ".tmp";
 	std::error_code				code;
@@ -476,7 +531,7 @@ bool Settings::save(const std::string &path, std::string &error) const {
 			error = "cannot write " + temporary.string();
 			return false;
 		}
-		file << json.dump(2) << '\n';
+		file << text << '\n';
 		if (!file) {
 			error = "write to " + temporary.string() + " failed";
 			return false;

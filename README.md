@@ -16,6 +16,7 @@ make PROFILE=1    # build with Tracy zones (fetches Tracy into lib/tracy)
 Settings, materials and reactions live in `config/` (`settings.json`,
 `materials.json`, `reactions.json`). The last two are written from the
 built-in defaults when missing; delete a file to get the defaults back.
+Saved worlds go to `saves/` (`.gsnd`).
 
 ## Controls
 
@@ -24,6 +25,11 @@ built-in defaults when missing; delete a file to get the defaults back.
 | Left mouse | paint the selected material (Shift: erase) |
 | 1–9, 0 / palette | pick a material (back to the Paint tool) |
 | H / C | heat / cool tool (press again for Paint) |
+| I, then click | inspect a particle (graphs of its temperature and speed) |
+| F | camera follows the inspected particle |
+| Ctrl+Z | undo the last brush stroke |
+| F5 / F9 | quick save / quick load (`saves/quicksave.gsnd`) |
+| F1 | all shortcuts |
 | Ctrl + wheel | brush radius |
 | Middle click | pick the material under the mouse |
 | Right or middle drag, WASD / arrows | pan |
@@ -32,7 +38,14 @@ built-in defaults when missing; delete a file to get the defaults back.
 | Space / . | pause / step one tick |
 | Tab | settings panel |
 | F3 | debug overlay |
-| Esc | pause menu |
+| Esc | pause menu (Save world) |
+| Drop a `.gsnd` file | load that world |
+
+Every keyboard shortcut can be remapped in `config/settings.json` under
+`"keys"`, e.g. `"undo": "CTRL+Z"`, `"quickSave": "F5"`.
+
+Starting presets (World tab): Empty, Flat ground, Planet (n-body), Hourglass,
+Volcano, Rain.
 
 ## Tests
 

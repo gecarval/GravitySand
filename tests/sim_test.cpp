@@ -254,6 +254,117 @@ static void m4(const MaterialRegistry &m) {
 	  for (int i = 0; i < 300; ++i) { a.step(1.f / 60, s); b.step(1.f / 60, s); }
 	  CHECK(hash(a) == hash(b), "n-body diverged with the same seed"); }
 }
+
+#include <filesystem>
+#include <fstream>
+// Order-independent: what sits in each cell (undo refills the pool in a new order).
+static unsigned long long gridHash(World &w, int width, int height) {
+	unsigned long long h = 1469598103934665603ull;
+	for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+		const Particle *p = w.particleAt(x, y); if (!p) continue;
+		for (unsigned long long v : {(unsigned long long)x, (unsigned long long)y, (unsigned long long)p->material, (unsigned long long)p->shade, (unsigned long long)std::lround(p->temperature * 100)}) h = (h ^ v) * 1099511628211ull;
+	}
+	return h;
+}
+static double temperatureSum(World &w) { double t = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) t += w.particle(i).temperature; return t; }
+static void m6(const MaterialRegistry &m) {
+	ReactionTable table(m);
+	size_t sand = m.find("Sand"), water = m.find("Water"), lava = m.find("Lava"), fire = m.find("Fire"), stone = m.find("Stone"), glass = m.find("Glass");
+	const std::string file = "sim_test_world.gsnd";
+	Settings s; s.world.width = 128; s.world.height = 96; s.world.preset = 0;
+	{ // save, load, and both copies keep running identically (uniform gravity, heat and reactions on)
+	  World a(s.world, m, &table);
+	  for (int y = 70; y < 96; ++y) for (int x = 0; x < 128; ++x) a.spawn(water, x, y, false);
+	  for (int y = 20; y < 30; ++y) for (int x = 30; x < 50; ++x) a.spawn(sand, x, y, false);
+	  for (int y = 40; y < 46; ++y) for (int x = 80; x < 100; ++x) a.spawn(lava, x, y, false);
+	  for (int x = 10; x < 20; ++x) a.spawn(fire, x, 60, false);
+	  a.addAttractor(-500, -500, 0);
+	  run(a, s, 200, "before save");
+	  std::string error;
+	  CHECK(a.save(file, s.dumpText({"world", "gravity"}), error), "save: %s", error.c_str());
+	  World::SavedWorld saved;
+	  CHECK(World::readFile(file, saved, error), "read: %s", error.c_str());
+	  World b(s.world, m, &table);
+	  World::RestoreResult r = b.restore(saved);
+	  printf("save/load: %zu particles, file %zu bytes, restored %zu, dropped %zu, settings %zu chars\n", a.getParticleCount(), (size_t)std::filesystem::file_size(file), r.restored, r.dropped + r.unknownMaterial, saved.settings.size());
+	  CHECK(r.restored == a.getParticleCount() && hash(a) == hash(b) && temperatureSum(a) == temperatureSum(b) && b.getAttractors().size() == 1, "loaded world differs");
+	  CHECK(consistent(b, "loaded"), "loaded world inconsistent");
+	  for (int t = 0; t < 300; ++t) { a.step(1.f / 60, s); b.step(1.f / 60, s); }
+	  printf("save/load: after 300 more ticks equal=%d (temperature sums %.3f / %.3f)\n", hash(a) == hash(b), temperatureSum(a), temperatureSum(b));
+	  CHECK(hash(a) == hash(b) && temperatureSum(a) == temperatureSum(b), "loaded world drifted from the original");
+	  // Materials are matched by name: reorder the saved list, nothing changes.
+	  World::SavedWorld shuffled = saved;
+	  std::swap(shuffled.materials[sand], shuffled.materials[water]);
+	  for (Particle &p : shuffled.particles) p.material = p.material == sand ? water : p.material == water ? sand : p.material;
+	  World c(s.world, m, &table); c.restore(shuffled);
+	  World d(s.world, m, &table); d.restore(saved);
+	  CHECK(hash(c) == hash(d) && countOf(c, sand) == countOf(d, sand) && countOf(c, water) == countOf(d, water), "reordered materials not matched by name");
+	  // A material this build doesn't have: those particles are skipped and named.
+	  World::SavedWorld unknown = saved; unknown.materials[lava] = "Unobtainium";
+	  World e(s.world, m, &table); World::RestoreResult ur = e.restore(unknown);
+	  CHECK(ur.unknownMaterial == countOf(d, lava) && ur.missingMaterials.size() == 1 && countOf(e, lava) == 0, "unknown material not handled");
+	  // Damaged files are refused.
+	  std::string bytes; { std::ifstream in(file, std::ios::binary); bytes.assign(std::istreambuf_iterator<char>(in), {}); }
+	  auto refused = [&](const std::string &content, const char *what) { { std::ofstream out(file, std::ios::binary); out << content; } World::SavedWorld x; std::string why; bool ok = World::readFile(file, x, why); printf("  %s: %s\n", what, ok ? "accepted!" : why.c_str()); return !ok; };
+	  std::string flipped = bytes; flipped[bytes.size() / 2] ^= 0x40;
+	  CHECK(refused(flipped, "flipped byte") && refused(bytes.substr(0, bytes.size() - 100), "truncated") && refused("hello world", "not a world"), "damaged file accepted");
+	  CHECK(!World::readFile("no/such/file.gsnd", saved, error), "missing file accepted");
+	  std::filesystem::remove(file); }
+	{ // undo puts the touched chunks back as they were
+	  World w(s.world, m, &table); Settings t; t.world = s.world;
+	  for (int y = 80; y < 96; ++y) for (int x = 0; x < 128; ++x) w.spawn(sand, x, y, false);
+	  run(w, t, 60, "undo setup");
+	  const unsigned long long before = gridHash(w, 128, 96); const size_t n = w.getParticleCount();
+	  w.beginStroke();
+	  for (int y = 10; y < 30; ++y) for (int x = 40; x < 90; ++x) w.spawn(water, x, y, false);
+	  for (int x = 0; x < 128; ++x) w.erase(x, 85);
+	  for (int x = 0; x < 20; ++x) w.addHeat(x, 90, 500);
+	  w.endStroke();
+	  w.beginStroke(); w.endStroke(); // an empty stroke is not an undo step
+	  CHECK(w.getUndoDepth() == 1 && w.getParticleCount() != n, "stroke not recorded");
+	  CHECK(w.undo() && gridHash(w, 128, 96) == before && w.getParticleCount() == n && !w.undo(), "undo didn't restore (count %zu, expected %zu)", w.getParticleCount(), n);
+	  CHECK(consistent(w, "undo"), "undo left the grid inconsistent"); }
+	{ // tracking follows a particle through swap-removals and lets go when it's removed
+	  World w(s.world, m);
+	  for (int x = 0; x < 50; ++x) w.spawn(stone, x, 50, false);
+	  CHECK(w.track(3, 50) && w.getTracked() != nullptr, "track failed");
+	  for (int x = 0; x < 50; ++x) if (x != 3) w.erase(x, 50);
+	  CHECK(w.getTracked() && w.getTracked()->x == 3 && w.getTracked()->y == 50 && w.getParticleCount() == 1, "tracking lost through removals");
+	  w.step(1.f / 60, s); w.step(1.f / 60, s);
+	  CHECK(w.getTrackedTemperature().size() >= 2, "no history");
+	  w.erase(3, 50); CHECK(w.getTracked() == nullptr, "tracked particle removed but still tracked");
+	  CHECK(!w.track(70, 70) && w.getTracked() == nullptr, "tracking an empty cell"); }
+	{ // every preset builds and runs, Fixed and Infinite
+	  const char *names[] = {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain"};
+	  for (size_t preset = 0; preset < 6; ++preset)
+		  for (size_t mode = 0; mode < 2; ++mode) {
+			  Settings t; t.world.preset = preset; t.world.mode = mode; t.gravity.nbody = preset == 2; t.gravity.uniform = preset != 2;
+			  World w(t.world, m, &table);
+			  const size_t n = w.getParticleCount();
+			  run(w, t, 240, names[preset]);
+			  printf("preset %s (%s): %zu particles -> %zu\n", names[preset], mode ? "infinite" : "fixed", n, w.getParticleCount());
+			  CHECK(preset == 0 ? n == 0 : n > 1000, "preset %s spawned %zu", names[preset], n);
+		  }
+	  // The hourglass holds its sand: it runs through the neck and none leaks out.
+	  Settings t; t.world.preset = 3; World w(t.world, m, &table);
+	  const size_t glassCount = countOf(w, glass), sandCount = countOf(w, sand);
+	  float left = 1e9f, right = -1e9f; for (size_t i = 0; i < w.getParticleCount(); ++i) if (w.particle(i).material == glass) { left = std::min(left, (float)w.particle(i).x); right = std::max(right, (float)w.particle(i).x); }
+	  run(w, t, 1200, "hourglass");
+	  size_t below = 0, outside = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) { const Particle &p = w.particle(i); if (p.material != sand) continue; if (p.y > 180) ++below; if (p.x < left || p.x > right || p.y >= 360 - 2) ++outside; }
+	  printf("hourglass: %zu sand, %zu through the neck after 20 s, %zu outside, glass %zu -> %zu\n", sandCount, below, outside, glassCount, countOf(w, glass));
+	  CHECK(below > 50 && outside == 0 && countOf(w, glass) == glassCount && countOf(w, sand) == sandCount, "hourglass wrong"); }
+	{ // keymap parsing and the "keys" settings section
+	  Keymap::Binding b;
+	  CHECK(Keymap::parse("CTRL+Z", b) && b.ctrl && !b.shift && b.key == 'Z', "CTRL+Z");
+	  CHECK(Keymap::parse(" ctrl + shift + f5 ", b) && b.ctrl && b.shift && Keymap::format(b) == "CTRL+SHIFT+F5", "modifiers");
+	  CHECK(!Keymap::parse("HYPER+X", b) && !Keymap::parse("F13", b) && !Keymap::parse("", b), "bad specs accepted");
+	  Settings t;
+	  Settings::LoadResult r = t.loadText(R"({"keys": {"pause": "P", "undo": "CTRL+BACKSPACE", "step": "NOPE", "fly": "X"}})");
+	  CHECK(t.keys.spec(Keymap::Action::Pause) == "P" && t.keys.spec(Keymap::Action::Undo) == "CTRL+BACKSPACE" && t.keys.spec(Keymap::Action::Step) == "PERIOD" && r.warnings.size() == 2, "keys section (%zu warnings)", r.warnings.size());
+	  CHECK(t.dumpText().find("\"undo\": \"CTRL+BACKSPACE\"") != std::string::npos, "keys not saved");
+	  Settings u; u.loadText(t.dumpText({"world"}), {"world"});
+	  CHECK(u.keys.spec(Keymap::Action::Pause) == "SPACE", "section filter leaked keys"); }
+}
 int main() {
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
@@ -335,6 +446,7 @@ int main() {
 	m2(m);
 	m3(m);
 	m4(m);
+	m6(m);
 	printf(fails ? "%d FAILURES\n" : "all ok\n", fails);
 	return fails != 0;
 }

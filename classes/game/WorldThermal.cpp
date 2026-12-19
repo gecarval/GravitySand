@@ -197,9 +197,9 @@ std::vector<Chunk *> World::heatChunks() {
 	if (isFixed())
 		for (std::size_t side = 0; side < 4; ++side)
 			wraps = wraps || _config.getEdge(side) == Settings::Edge::Wrap;
-	for (const auto &[id, chunk] : _chunks) {
+	for (Chunk *chunk : sortedChunks()) {
 		if (wraps) {
-			mark(chunk.get());
+			mark(chunk);
 			continue;
 		}
 		if (chunk->count == 0 || (chunk->heat <= 0 && chunk->awake <= 0))
@@ -371,6 +371,7 @@ bool World::addHeat(std::int32_t x, std::int32_t y, float celsius) {
 	if (chunk == nullptr) return false;
 	const std::int32_t index = chunk->cells[local(x, y)];
 	if (index < 0) return false;
+	if (_recording) recordChunk(x >> _shift, y >> _shift);
 	Particle &particle = _particles[static_cast<std::size_t>(index)];
 	particle.temperature = std::clamp(particle.temperature + celsius,
 									  absoluteZero, maxTemperature);

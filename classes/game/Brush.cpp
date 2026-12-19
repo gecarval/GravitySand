@@ -105,16 +105,28 @@ Brush &Brush::update(World &world, const CameraController &camera,
 	pickWithMiddleClick(world, camera, mouseOverUI);
 	if (!mouseOverUI) resizeWithWheel(settings);
 	const raylib::Vector2 mouse = camera.toWorld(GetMousePosition());
+	const Settings::BrushTool tool = settings.brush.getTool();
+	// Inspect: a click picks the particle to follow (or nothing).
+	if (tool == Settings::BrushTool::Inspect) {
+		if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !mouseOverUI)
+			world.track(static_cast<std::int32_t>(std::floor(mouse.x)),
+						static_cast<std::int32_t>(std::floor(mouse.y)));
+		return *this;
+	}
+	// A stroke is one undo step: World snapshots the chunks it touches.
 	if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !mouseOverUI) {
 		_stroking = true;
 		_warned = false;
 		_last = mouse;
+		world.beginStroke();
 	}
-	if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) _stroking = false;
+	if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT) && _stroking) {
+		_stroking = false;
+		world.endStroke();
+	}
 	if (!_stroking) return *this;
 
 	const bool	erase = isErasing();
-	const Settings::BrushTool tool = settings.brush.getTool();
 	if (tool != Settings::BrushTool::Paint && !erase) {
 		const float sign = tool == Settings::BrushTool::Heat ? 1.0f : -1.0f;
 		heat(world, settings.brush, mouse,
@@ -145,6 +157,12 @@ const Brush &Brush::drawPreview(const CameraController &camera,
 		color = raylib::Color(255, 150, 40, 220);
 	else if (brush.getTool() == Settings::BrushTool::Cool)
 		color = raylib::Color(90, 200, 255, 220);
+	else if (brush.getTool() == Settings::BrushTool::Inspect) {
+		DrawRectangleLinesEx(raylib::Rectangle(std::floor(mouse.x),
+											   std::floor(mouse.y), 1, 1),
+							 line, raylib::Color(120, 255, 160, 230));
+		return *this;
+	}
 	const float			  radius = std::floor(brush.radius) + 0.5f;
 	if (brush.getShape() == Settings::BrushShape::Circle)
 		DrawRing(centre, std::max(0.0f, brush.radius + 0.5f - line),

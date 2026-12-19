@@ -8,10 +8,13 @@
 
 #include <string_view>
 
+class Keymap;
+
 class CameraController : public Object {
   private:
 	raylib::Camera2D _camera;
 	raylib::Vector2	 _screenSize;
+	const Keymap	*_keys = nullptr;
 
 	static constexpr float _minZoom = 0.05f;
 	static constexpr float _maxZoom = 40.0f;
@@ -38,6 +41,8 @@ class CameraController : public Object {
 	CameraController &update(bool mouseOverUI, bool keyboardOverUI,
 							 bool wheelZoom);
 	CameraController &fitTo(raylib::Rectangle area);
+	CameraController &centreOn(raylib::Vector2 world);
+	CameraController &setKeymap(const Keymap *keys) noexcept;
 	CameraController &begin();
 	CameraController &end();
 

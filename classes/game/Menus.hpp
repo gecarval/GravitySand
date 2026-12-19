@@ -54,6 +54,7 @@ class PauseMenu : public Object {
   public:
 	struct Actions {
 		std::function<void()> resume;
+		std::function<void()> saveWorld;
 		std::function<void()> toggleSettings;
 		std::function<void()> mainMenu;
 		std::function<void()> quit;

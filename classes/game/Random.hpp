@@ -18,6 +18,10 @@ class Random {
 	float		  range(float min, float max) noexcept;
 	std::uint32_t below(std::uint32_t bound) noexcept;
 	bool		  chance(float probability) noexcept;
+
+	// For saving and loading a world mid-run.
+	void getState(std::uint64_t state[4]) const noexcept;
+	void setState(const std::uint64_t state[4]) noexcept;
 };
 
 #endif // RANDOM_HPP

@@ -84,6 +84,7 @@ std::string_view MainMenu::className() const noexcept {
 PauseMenu::PauseMenu(const Actions &actions)
 	: _box("Paused (Esc)", raylib::Vector2::Zero()) {
 	_box.add<Button>("Resume", actions.resume);
+	_box.add<Button>("Save world", actions.saveWorld);
 	_box.add<Button>("Settings", actions.toggleSettings);
 	_box.add<Button>("Back to main menu", actions.mainMenu);
 	_box.add<Button>("Quit", actions.quit);

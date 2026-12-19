@@ -4,6 +4,8 @@
 #include "Profiler.hpp"
 
 #include <cmath>
+#include <ctime>
+#include <filesystem>
 #include <iterator>
 
 // GLFW is linked inside raylib.
@@ -14,20 +16,25 @@ App::App(raylib::Window &window)
 	  _mainMenu(_settings,
 				MainMenu::Actions{
 					[this] { startWorld(); },
-					[this] {
-						_notes.push(Notifications::Level::Info,
-									"Loading worlds isn't available yet");
-					},
+					[this] { loadLatestWorld(); },
 					[this] { _panel->toggle(); }, [this] { _quit = true; }}),
 	  _pauseMenu(PauseMenu::Actions{[this] { closePauseMenu(); },
+									[this] {
+										saveWorld(std::string(_savesDir) +
+												  "/world-" +
+												  std::to_string(std::time(nullptr)) +
+												  ".gsnd");
+									},
 									[this] { _panel->toggle(); },
 									[this] { goToMainMenu(); },
 									[this] { _quit = true; }}),
 	  _menuAt(raylib::Vector2::Zero()), _rightPress(raylib::Vector2::Zero()),
-	  _rightClicking(false), _scene(Scene::MainMenu), _pauseOpen(false),
+	  _rightClicking(false), _showHelp(false), _follow(false),
+	  _scene(Scene::MainMenu), _pauseOpen(false),
 	  _pausedBeforeMenu(false),
 	  _gpuCompute(gl::load(glfwGetProcAddress)), _quit(false) {
 	SetExitKey(KEY_NULL);
+	_camera.setKeymap(&_settings.keys);
 	if (_gpuCompute) {
 		_gpu = std::make_unique<GpuGravity>();
 		if (!_gpu->isReady())
@@ -144,8 +151,10 @@ App &App::selectMaterialWithKeys() {
 		const std::size_t value = static_cast<std::size_t>(chosen);
 		_settings.setChoice(*tool, _settings.brush.tool == value ? 0 : value);
 	};
-	if (IsKeyPressed(KEY_H)) pick(Settings::BrushTool::Heat);
-	if (IsKeyPressed(KEY_C)) pick(Settings::BrushTool::Cool);
+	using A = Keymap::Action;
+	if (_settings.keys.pressed(A::Heat)) pick(Settings::BrushTool::Heat);
+	if (_settings.keys.pressed(A::Cool)) pick(Settings::BrushTool::Cool);
+	if (_settings.keys.pressed(A::Inspect)) pick(Settings::BrushTool::Inspect);
 	return *this;
 }
 
@@ -200,11 +209,9 @@ bool App::updateWorldMenu(bool mouseOverUI) {
 App &App::startWorld() {
 	_focus.releaseAll();
 	_worldMenu.close();
-	if (_settings.world.getPreset() == Settings::Preset::Planet &&
-		!_settings.gravity.nbody)
-		_notes.push(Notifications::Level::Info,
-					"Planet preset: turn on N-body gravity (and off uniform) "
-					"in the Gravity tab to hold it together");
+	_follow = false;
+	_world.reset();
+	applyScenarioGravity();
 	_world.reset();
 	_world = std::make_unique<World>(_settings.world, _materials,
 									 _reactions.get());
@@ -247,27 +254,155 @@ App &App::closePauseMenu() {
 
 // Keys belong to a slider while its value is being typed.
 App &App::handleShortcuts() {
+	using A = Keymap::Action;
+	const Keymap &keys = _settings.keys;
 	if (_focus.isKeyboardCaptured()) return *this;
-	if (IsKeyPressed(KEY_F3))
+	if (keys.pressed(A::Overlay))
 		_settings.debug.overlay = !_settings.debug.overlay;
-	if (IsKeyPressed(KEY_TAB)) _panel->toggle();
+	if (keys.pressed(A::Settings)) _panel->toggle();
+	if (keys.pressed(A::Help)) _showHelp = !_showHelp;
+	if (keys.pressed(A::QuickLoad)) loadWorld(_quickSavePath);
 	if (_scene != Scene::Simulation) return *this;
-	if (IsKeyPressed(KEY_ESCAPE)) {
-		if (_pauseOpen)
+	if (keys.pressed(A::Menu)) {
+		if (_showHelp)
+			_showHelp = false;
+		else if (_pauseOpen)
 			closePauseMenu();
 		else
 			openPauseMenu();
 	}
 	if (_pauseOpen) return *this;
-	if (IsKeyPressed(KEY_SPACE)) _clock.setPaused(!_clock.isPaused());
-	if (IsKeyPressed(KEY_PERIOD)) _clock.requestStep();
+	if (keys.pressed(A::Pause)) _clock.setPaused(!_clock.isPaused());
+	if (keys.pressed(A::Step)) _clock.requestStep();
+	if (keys.pressed(A::QuickSave)) saveWorld(_quickSavePath);
+	if (keys.pressed(A::Follow)) {
+		_follow = !_follow;
+		if (_follow && _world && _world->getTracked() == nullptr)
+			_notes.push(Notifications::Level::Info,
+						"Nothing to follow: pick a particle with the inspect "
+						"tool (" + keys.spec(A::Inspect) + ")");
+	}
+	if (keys.pressed(A::Undo) && _world) {
+		if (_world->undo())
+			_notes.push(Notifications::Level::Info,
+						TextFormat("Undone (%zu more)", _world->getUndoDepth()));
+		else
+			_notes.push(Notifications::Level::Info, "Nothing to undo");
+	}
 	selectMaterialWithKeys();
+	return *this;
+}
+
+// The presets that need a particular gravity set it, and say so.
+App &App::applyScenarioGravity() {
+	using P = Settings::Preset;
+	const P preset = _settings.world.getPreset();
+	if (preset == P::Empty || preset == P::FlatGround) return *this;
+	const bool nbody = preset == P::Planet;
+	if (_settings.gravity.nbody == nbody && _settings.gravity.uniform == !nbody)
+		return *this;
+	_settings.setToggle(*_settings.findEntry("gravity", "nbody"), nbody);
+	_settings.setToggle(*_settings.findEntry("gravity", "uniform"), !nbody);
+	_notes.push(Notifications::Level::Info,
+				nbody ? "Planet: n-body gravity on, uniform gravity off"
+					  : "Uniform gravity on, n-body gravity off for this preset");
+	return *this;
+}
+
+// Physics sections travel with the world; render, brush, debug and keys
+// stay the viewer's own.
+static const std::vector<std::string> worldSections = {
+	"time", "world", "gravity", "atmosphere", "thermal"};
+
+App &App::saveWorld(const std::string &path) {
+	if (!_world) return *this;
+	std::string error;
+	if (_world->save(path, _settings.dumpText(worldSections), error))
+		_notes.push(Notifications::Level::Info,
+					TextFormat("Saved %zu particles to %s",
+							   _world->getParticleCount(), path.c_str()));
+	else
+		_notes.push(Notifications::Level::Error, "Save failed: " + error);
+	return *this;
+}
+
+App &App::loadWorld(const std::string &path) {
+	World::SavedWorld saved;
+	std::string		  error;
+	if (!World::readFile(path, saved, error)) {
+		_notes.push(Notifications::Level::Error,
+					"Can't load " + path + ": " + error);
+		return *this;
+	}
+	_focus.releaseAll();
+	_worldMenu.close();
+	_world.reset();
+	const Settings::LoadResult settings =
+		_settings.loadText(saved.settings, worldSections);
+	pushWarnings("world file settings", settings.warnings);
+	Settings::World config = _settings.world;
+	config.preset = static_cast<std::size_t>(Settings::Preset::Empty);
+	config.maxParticles = std::max(
+		config.maxParticles, static_cast<float>(saved.particles.size()));
+	_world = std::make_unique<World>(config, _materials, _reactions.get());
+	if (_gpu && _gpu->isReady()) _world->setFieldEvaluator(_gpu.get());
+	const World::RestoreResult result = _world->restore(saved);
+	for (const std::string &name : result.missingMaterials)
+		_notes.push(Notifications::Level::Warning,
+					"No material called \"" + name + "\" here");
+	if (result.unknownMaterial + result.dropped > 0)
+		_notes.push(Notifications::Level::Warning,
+					TextFormat("%zu particles couldn't be placed",
+							   result.unknownMaterial + result.dropped));
+	_clock.reset();
+	_clock.setPaused(true);
+	_camera.fitTo(_world->getStartArea());
+	_scene = Scene::Simulation;
+	_pauseOpen = false;
+	_follow = false;
+	_panel->setWorldActive(true);
+	_notes.push(Notifications::Level::Info,
+				TextFormat("Loaded %zu particles from %s (paused)",
+						   result.restored, path.c_str()));
+	return *this;
+}
+
+App &App::loadLatestWorld() {
+	std::error_code			 code;
+	std::filesystem::path	 latest;
+	std::filesystem::file_time_type newest{};
+	for (const auto &entry :
+		 std::filesystem::directory_iterator(_savesDir, code)) {
+		if (entry.path().extension() != ".gsnd") continue;
+		const auto time = entry.last_write_time(code);
+		if (latest.empty() || time > newest) {
+			latest = entry.path();
+			newest = time;
+		}
+	}
+	if (latest.empty()) {
+		_notes.push(Notifications::Level::Info,
+					std::string("No saved worlds in ") + _savesDir +
+						"/ yet (save from the pause menu, or drop a .gsnd "
+						"file on the window)");
+		return *this;
+	}
+	return loadWorld(latest.string());
+}
+
+App &App::loadDroppedFiles() {
+	if (!IsFileDropped()) return *this;
+	FilePathList files = LoadDroppedFiles();
+	std::string	 path = files.count > 0 ? files.paths[0] : "";
+	UnloadDroppedFiles(files);
+	if (!path.empty()) loadWorld(path);
 	return *this;
 }
 
 App &App::updateFrame() {
 	PROFILE_ZONE("App::updateFrame");
 	_notes.prune();
+	loadDroppedFiles();
 	bool mouseOverUI = _panel->update(_focus);
 	if (_scene == Scene::MainMenu) {
 		mouseOverUI = _mainMenu.update(_focus) || mouseOverUI;
@@ -287,6 +422,10 @@ App &App::updateFrame() {
 	const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
 	_camera.update(mouseOverUI || _pauseOpen,
 				   _focus.isKeyboardCaptured() || _pauseOpen, !ctrl);
+	if (_follow)
+		if (const Particle *tracked = _world->getTracked())
+			_camera.centreOn(raylib::Vector2(tracked->x + tracked->offsetX,
+											 tracked->y + tracked->offsetY));
 	if (!_pauseOpen)
 		_brush.update(*_world, _camera, _settings, mouseOverUI, _notes);
 	World &world = *_world;
@@ -307,7 +446,8 @@ App &App::drawFrame() {
 		_camera.end();
 		_hud.draw(Hud::Frame{*_world, _clock, _camera, _settings,
 							 _brush.getMaterial(), _gpuCompute,
-							 _gpu ? _gpu->getError() : std::string()});
+							 _gpu ? _gpu->getError() : std::string(),
+							 _showHelp, _follow});
 		if (!_pauseOpen) _palette->draw();
 		if (!_pauseOpen) _worldMenu.draw();
 		if (_pauseOpen) {

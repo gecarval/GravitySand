@@ -1,5 +1,7 @@
 #include "CameraController.hpp"
 
+#include "Keymap.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -94,12 +96,18 @@ CameraController &CameraController::panWithMouse() {
 	return *this;
 }
 
+// The mapped keys (WASD and Q/E by default) plus the arrows and +/-.
+static bool mapped(const Keymap *keys, Keymap::Action action, int fallback) {
+	return IsKeyDown(fallback) || (keys != nullptr && keys->down(action));
+}
+
 CameraController &CameraController::panWithKeyboard(float dt) {
+	using A = Keymap::Action;
 	raylib::Vector2 direction = raylib::Vector2::Zero();
-	if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) direction.y -= 1.0f;
-	if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) direction.y += 1.0f;
-	if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) direction.x -= 1.0f;
-	if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) direction.x += 1.0f;
+	if (mapped(_keys, A::PanUp, KEY_UP)) direction.y -= 1.0f;
+	if (mapped(_keys, A::PanDown, KEY_DOWN)) direction.y += 1.0f;
+	if (mapped(_keys, A::PanLeft, KEY_LEFT)) direction.x -= 1.0f;
+	if (mapped(_keys, A::PanRight, KEY_RIGHT)) direction.x += 1.0f;
 	if (direction.LengthSqr() == 0.0f) return *this;
 
 	const float distance = _keyPanSpeed * dt / _camera.GetZoom();
@@ -116,12 +124,24 @@ CameraController &CameraController::zoomWithMouse() {
 
 CameraController &CameraController::zoomWithKeyboard(float dt) {
 	float direction = 0.0f;
-	if (IsKeyDown(KEY_E) || IsKeyDown(KEY_EQUAL) || IsKeyDown(KEY_KP_ADD))
+	using A = Keymap::Action;
+	if (mapped(_keys, A::ZoomIn, KEY_EQUAL) || IsKeyDown(KEY_KP_ADD))
 		direction += 1.0f;
-	if (IsKeyDown(KEY_Q) || IsKeyDown(KEY_MINUS) || IsKeyDown(KEY_KP_SUBTRACT))
+	if (mapped(_keys, A::ZoomOut, KEY_MINUS) || IsKeyDown(KEY_KP_SUBTRACT))
 		direction -= 1.0f;
 	if (direction == 0.0f) return *this;
 	return zoomAt(screenSize() * 0.5f, std::pow(_keyZoomSpeed, direction * dt));
+}
+
+CameraController &CameraController::centreOn(raylib::Vector2 world) {
+	_camera.SetOffset(screenSize() * 0.5f);
+	_camera.SetTarget(world);
+	return *this;
+}
+
+CameraController &CameraController::setKeymap(const Keymap *keys) noexcept {
+	_keys = keys;
+	return *this;
 }
 
 std::string_view CameraController::className() const noexcept {

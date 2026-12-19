@@ -499,16 +499,62 @@ empty tree once walked the previous tick's nodes through `.length()`).
 - [ ] Multithread the CPU scan over checkerboard chunks (parked since M1);
       it is now the biggest cost at 1M particles.
 
-## M6: Tools, persistence and polish
+## M6: Tools, persistence and polish ✅
 
-- [ ] Save/load the world (binary grid + particle pool + settings + seed).
-      Drag a file onto the window to load it.
-- [ ] Undo for brush strokes (snapshot of the dirty chunks per stroke).
-- [ ] Scenario presets: Hourglass, Volcano, Planet (n-body sand ball), Rain.
-- [ ] Inspector: click a particle to follow it, with a graph of its
-      temperature and velocity.
-- [ ] Shortcut help overlay (F1). Every shortcut can be remapped in the
-      settings JSON.
+**Done**
+- [x] Save / load the world (`WorldIO.cpp`): a binary `.gsnd` file with the
+      physics settings (time, world, gravity, air, heat), the material names,
+      the tick, parity and random state, attractors, every chunk's sleep
+      counters and the raw particle pool, closed by an FNV-1a checksum.
+      Materials are matched by name, so a reordered `materials.json` still
+      loads; unknown materials are skipped and named. A uniform-gravity world
+      replays **exactly** after a load (tested: 300 more ticks, same hash
+      and temperatures). Pause menu "Save world" (to `saves/`), quick save /
+      load (F5 / F9), main menu "Load world" (the newest file in `saves/`),
+      and dropping a `.gsnd` file on the window loads it.
+- [x] Chunks are now walked in a fixed order (row, then column) wherever the
+      order changes a result (scan ties, heat, gravity masses, surface), so a
+      world doesn't depend on the hash map's insertion history.
+- [x] Undo for brush strokes (Ctrl+Z): the first time a stroke paints,
+      erases or heats in a chunk, the chunk's particles are copied; undo
+      clears those chunks and puts the copies back. Up to 32 strokes or 4M
+      saved particles.
+- [x] Scenario presets: Hourglass (glass cones, sand through a two-cell
+      neck), Volcano (stone cone, lava chamber and vent, a lake), Rain
+      (ground, pond, a cloud layer at the cloud band), Planet (now with an
+      ocean ring). Starting one sets the gravity it needs (n-body for
+      Planet, uniform for the others) and says so.
+- [x] Inspector: the Inspect tool (I) picks a particle; a panel shows its
+      material, cell, velocity, temperature, sleep, gravity and height, with
+      graphs of its temperature and speed over the last 600 ticks. F makes
+      the camera follow it. The world keeps the tracked index through
+      swap-removals.
+- [x] Shortcut help (F1), generated from the keymap. Every keyboard shortcut
+      is an action in `settings.json` under `"keys"` (`"undo": "CTRL+Z"`,
+      CTRL / ALT / SHIFT modifiers); bad entries keep their default with a
+      warning.
+
+**Edge cases handled** (headless tests, ASan/UBSan): damaged (flipped
+byte), truncated, foreign and missing files are refused with a reason;
+particles that don't fit (outside
+a Fixed world, cell taken, chunk or particle limit) are counted and reported;
+a saved world carries no viewer preferences (render, brush, debug, keys
+stay); an empty stroke isn't an undo step; undo restores the exact cells
+(position, material, shade, temperature); a removed tracked particle is let
+go; every preset builds and runs in Fixed and Infinite worlds; the
+hourglass holds its sand.
+
+**Notes**
+- N-body worlds re-evaluate their cached block fields after a load, so they
+  match the saved run closely but not to the last bit.
+- Undo is per chunk while the simulation keeps running: particles that fell
+  out of a stroke's chunks since the stroke stay where they are.
+- The number keys (materials) and the mouse are not remappable; the arrow
+  keys and +/- always pan and zoom besides the mapped keys.
+- A file with another format version is refused by `readFile` (not covered
+  by a test yet).
+- The world file stores particles as they are in memory (40-byte struct,
+  little-endian), like the GPU upload; a layout change needs a new version.
 
 ---
 
