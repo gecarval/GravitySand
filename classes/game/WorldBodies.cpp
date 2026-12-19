@@ -160,6 +160,13 @@ World &World::labelBodies() {
 		oldX[old[i]] += mass * (particle.x + particle.offsetX);
 		oldY[old[i]] += mass * (particle.y + particle.offsetY);
 	}
+	// Per material: is it a gas (never in a body)?
+	std::vector<std::uint8_t> gas(_materials.size());
+	for (std::size_t m = 0; m < gas.size(); ++m)
+		gas[m] = _materials.at(m).getKind() == Substance::Kind::Gas;
+	const bool		   fixed = isFixed();
+	const std::int32_t width = static_cast<std::int32_t>(_config.width);
+	const std::int32_t height = static_cast<std::int32_t>(_config.height);
 	std::vector<std::uint8_t>  seen(count, 0);
 	std::vector<Body>		   bodies;
 	std::vector<std::size_t>   component;
@@ -170,8 +177,7 @@ World &World::labelBodies() {
 		for (const std::int32_t cell : chunk->cells) {
 			if (cell < 0) continue;
 			const std::size_t start = static_cast<std::size_t>(cell);
-			if (seen[start] || isGasParticle(_materials, _particles[start]))
-				continue;
+			if (seen[start] || gas[_particles[start].material]) continue;
 			component.clear();
 			stack.assign(1, start);
 			seen[start] = 1;
@@ -180,6 +186,34 @@ World &World::labelBodies() {
 				stack.pop_back();
 				component.push_back(index);
 				const Particle &particle = _particles[index];
+				// Most neighbours are in the same chunk and inside the world:
+				// read them straight from its cells.
+				const std::int32_t lx = particle.x & _mask;
+				const std::int32_t ly = particle.y & _mask;
+				const bool		   inside =
+					lx >= _bodyReach && lx < _size - _bodyReach &&
+					ly >= _bodyReach && ly < _size - _bodyReach &&
+					(!fixed || (particle.x >= _bodyReach &&
+								particle.x < width - _bodyReach &&
+								particle.y >= _bodyReach &&
+								particle.y < height - _bodyReach));
+				if (inside) {
+					const std::int32_t *cells =
+						findChunk(particle.x >> _shift, particle.y >> _shift)
+							->cells.data();
+					for (int sy = -_bodyReach; sy <= _bodyReach; ++sy) {
+						const std::int32_t *row = cells + ((ly + sy) << _shift) + lx;
+						for (int sx = -_bodyReach; sx <= _bodyReach; ++sx) {
+							const std::int32_t other = row[sx];
+							if (other < 0) continue;
+							const std::size_t next = static_cast<std::size_t>(other);
+							if (seen[next] || gas[_particles[next].material]) continue;
+							seen[next] = 1;
+							stack.push_back(next);
+						}
+					}
+					continue;
+				}
 				for (int sy = -_bodyReach; sy <= _bodyReach; ++sy)
 				for (int sx = -_bodyReach; sx <= _bodyReach; ++sx) {
 					if (sx == 0 && sy == 0) continue;
@@ -191,8 +225,7 @@ World &World::labelBodies() {
 					const std::int32_t other = near->cells[local(target.x, target.y)];
 					if (other < 0) continue;
 					const std::size_t next = static_cast<std::size_t>(other);
-					if (seen[next] || isGasParticle(_materials, _particles[next]))
-						continue;
+					if (seen[next] || gas[_particles[next].material]) continue;
 					seen[next] = 1;
 					stack.push_back(next);
 				}
@@ -314,6 +347,11 @@ World &World::gatherBodies() {
 		body.measuredY = 0.0;
 		body.cells = 0;
 	}
+	std::vector<float> density(_materials.size());
+	for (std::size_t m = 0; m < density.size(); ++m)
+		density[m] = _materials.at(m).getKind() == Substance::Kind::Gas
+						 ? -1.0f
+						 : _materials.at(m).getProperties().density;
 	for (std::size_t i = 0; i < _particles.size(); ++i) {
 		Particle &particle = _particles[i];
 		if (particle.body == 0) continue;
@@ -322,13 +360,13 @@ World &World::gatherBodies() {
 			continue;
 		}
 		Body &body = _bodies[particle.body - 1u];
-		if (isGasParticle(_materials, particle)) {
+		const double mass = density[particle.material];
+		if (mass < 0.0) {
 			particle.velocityX += body.velocityX;
 			particle.velocityY += body.velocityY;
 			particle.body = 0;
 			continue;
 		}
-		const double mass = massOf(_materials, particle);
 		body.mass += mass;
 		body.measuredX += mass * (particle.x + particle.offsetX);
 		body.measuredY += mass * (particle.y + particle.offsetY);
