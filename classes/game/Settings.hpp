@@ -110,7 +110,8 @@ class Settings : public Object {
 		Velocity,
 		Density,
 		Sleeping,
-		Body
+		Body,
+		Force
 	};
 
 	struct Render {
@@ -125,6 +126,7 @@ class Settings : public Object {
 		bool  showField = false;
 		bool  showBands = false;
 		bool  showBodies = false;
+		bool  showForces = false;
 	};
 
 	enum class BrushShape : std::size_t { Circle, Square };

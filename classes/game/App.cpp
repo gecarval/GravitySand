@@ -456,6 +456,8 @@ App &App::drawFrame() {
 		_camera.begin();
 		_world->draw(_settings.render, _camera.getView(), _camera.getZoom());
 		_world->drawGravity(_settings, _camera.getView(), _camera.getZoom());
+		_world->drawForces(_settings.render, _camera.getView(),
+						   _camera.getZoom());
 		if (!_pauseOpen) _brush.drawPreview(_camera, _settings.brush);
 		_camera.end();
 		_hud.draw(Hud::Frame{*_world, _clock, _camera, _settings,

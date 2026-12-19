@@ -215,7 +215,7 @@ Settings::Settings() {
 	Section &renderSection = addSection("render", "Render");
 	choice(renderSection, "mode", "Colour by", render.mode,
 		   {"Material", "Temperature", "Velocity", "Density", "Sleeping",
-			"Body"});
+			"Body", "Force"});
 	number(renderSection, "fpsLimit", "FPS limit (0 = none)", render.fpsLimit,
 		   0, 360, 1);
 	number(renderSection, "uiScale", "UI scale", render.uiScale, 0.75f, 3,
@@ -234,6 +234,8 @@ Settings::Settings() {
 		   render.showBands);
 	toggle(renderSection, "showBodies", "Gravity: bodies (extent, velocity)",
 		   render.showBodies);
+	toggle(renderSection, "showForces", "Fluids: force arrows (zoomed in)",
+		   render.showForces);
 
 	Section &brushSection = addSection("brush", "Brush");
 	choice(brushSection, "tool", "Tool (H heat, C cool, I inspect, 1-0 paint)",

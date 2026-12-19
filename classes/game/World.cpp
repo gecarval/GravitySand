@@ -1247,6 +1247,15 @@ raylib::Color World::pixelFor(const Chunk &chunk, const Particle &particle) cons
 		return asleep ? raylib::Color(base.r / 4, base.g / 4, base.b / 4, 255)
 					  : raylib::Color(80, 230, 110, 255);
 	}
+	case Settings::RenderMode::Force: {
+		const std::size_t index =
+			static_cast<std::size_t>(&particle - _particles.data());
+		if (index < _forces.size())
+			return Heatmap::sample(Heatmap::force(
+				std::hypot(_forces[index].x, _forces[index].y)));
+		const raylib::Color base = substance.colorOf(particle);
+		return raylib::Color(base.r / 5, base.g / 5, base.b / 5, 255);
+	}
 	case Settings::RenderMode::Material:
 		break;
 	}

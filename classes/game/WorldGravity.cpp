@@ -741,6 +741,47 @@ const World &World::drawGravity(const Settings &settings,
 	return *this;
 }
 
+// An arrow per visible particle with a neighbour force, only once cells
+// are big enough to tell apart. Length grows with the square root of the
+// force: 10 cells/s2 is one cell, capped at three.
+const World &World::drawForces(const Settings::Render &render,
+							   raylib::Rectangle view, float zoom) const {
+	if (!render.showForces || _forces.empty() || zoom < 6.0f) return *this;
+	const std::int32_t left = static_cast<std::int32_t>(std::floor(view.x));
+	const std::int32_t top = static_cast<std::int32_t>(std::floor(view.y));
+	const std::int32_t right =
+		static_cast<std::int32_t>(std::ceil(view.x + view.width));
+	const std::int32_t bottom =
+		static_cast<std::int32_t>(std::ceil(view.y + view.height));
+	if (static_cast<std::int64_t>(right - left) * (bottom - top) > 200000)
+		return *this;
+	constexpr float		unit = 10.0f;
+	constexpr float		maxLength = 3.0f;
+	const float			line = 1.0f / zoom;
+	const raylib::Color colour(255, 255, 255, 170);
+	for (std::int32_t y = top; y < bottom; ++y)
+		for (std::int32_t x = left; x < right; ++x) {
+			const Chunk *chunk = findChunk(x >> _shift, y >> _shift);
+			if (chunk == nullptr) continue;
+			const std::int32_t index = chunk->cells[local(x, y)];
+			if (index < 0 || static_cast<std::size_t>(index) >= _forces.size())
+				continue;
+			const Force	   &force = _forces[static_cast<std::size_t>(index)];
+			const float		magnitude = std::hypot(force.x, force.y);
+			if (magnitude <= 0.0f) continue;
+			const Particle &particle = _particles[static_cast<std::size_t>(index)];
+			const float		length =
+				std::min(maxLength, std::sqrt(magnitude / unit)) / magnitude;
+			const raylib::Vector2 from(particle.x + particle.offsetX,
+									   particle.y + particle.offsetY);
+			const raylib::Vector2 to(from.x + force.x * length,
+									 from.y + force.y * length);
+			DrawLineEx(from, to, line * 1.5f, colour);
+			DrawCircleV(to, line * 2.0f, colour);
+		}
+	return *this;
+}
+
 bool World::isFieldMode() const noexcept {
 	return _fieldMode;
 }

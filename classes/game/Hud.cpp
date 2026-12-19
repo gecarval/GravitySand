@@ -427,6 +427,11 @@ const Hud &Hud::drawLegend(const Frame &frame) const {
 	case Settings::RenderMode::Body:
 		title = "A colour per body   Dark: loose";
 		break;
+	case Settings::RenderMode::Force:
+		title = "Neighbour force (sqrt)   Dark: none";
+		low = "0";
+		high = TextFormat("%.0f cells/s2", Heatmap::maxForce);
+		break;
 	case Settings::RenderMode::Material:
 		break;
 	}

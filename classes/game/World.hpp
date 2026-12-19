@@ -431,6 +431,8 @@ class World : public Object {
 	World &clearAttractors();
 	const World &drawGravity(const Settings &settings, raylib::Rectangle view,
 							 float zoom) const;
+	const World &drawForces(const Settings::Render &render,
+							raylib::Rectangle view, float zoom) const;
 
 	Particle &particle(std::size_t index) noexcept;
 	Cell	  probe(std::int32_t x, std::int32_t y) const;

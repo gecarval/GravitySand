@@ -15,6 +15,7 @@ inline constexpr float maxTemperature = 2000.0f;
 inline constexpr float maxSpeed = 120.0f;
 inline constexpr float minDensityLog = -4.0f;
 inline constexpr float maxDensityLog = 1.0f;
+inline constexpr float maxForce = 100.0f;
 
 inline raylib::Color sample(float t) {
 	static constexpr std::array<::Color, 5> stops = {{
@@ -44,6 +45,11 @@ inline float temperature(float celsius) {
 
 inline float speed(float cellsPerSecond) {
 	return std::clamp(cellsPerSecond / maxSpeed, 0.0f, 1.0f);
+}
+
+// Square root, so the weak cohesion pulls still show next to repulsion.
+inline float force(float cellsPerSecond2) {
+	return std::sqrt(std::clamp(cellsPerSecond2 / maxForce, 0.0f, 1.0f));
 }
 
 inline float density(float value) {
