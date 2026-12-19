@@ -216,6 +216,17 @@ World &World::diffuseHeat(const StepContext		&context,
 	const long	jobs = static_cast<long>(chunks.size());
 	std::size_t clamped = 0;
 	_heatDelta.resize(count);
+	// rate · h · harmonic(ki, kj) / ci per material pair (i the receiver),
+	// and against air, so the loop does no division.
+	std::vector<float> pair(kinds * kinds);
+	std::vector<float> withAir(kinds);
+	for (std::size_t i = 0; i < kinds; ++i) {
+		for (std::size_t j = 0; j < kinds; ++j)
+			pair[i * kinds + j] =
+				rate * h * harmonic(conductivity[i], conductivity[j]) / capacity[i];
+		withAir[i] =
+			rate * h * harmonic(conductivity[i], thermal.airConductivity) / capacity[i];
+	}
 	for (int substep = 0; substep < substeps; ++substep) {
 #pragma omp parallel for schedule(dynamic, 4) reduction(+ : clamped) num_threads(_scanThreads)
 		for (long c = 0; c < jobs; ++c)
@@ -245,8 +256,8 @@ World &World::diffuseHeat(const StepContext		&context,
 					_heatDelta[i] = 0.0f;
 					continue;
 				}
-				const float ci = capacity[particle.material];
-				float		ambient = std::numeric_limits<float>::quiet_NaN();
+				const float *row = pair.data() + particle.material * kinds;
+				float		 ambient = std::numeric_limits<float>::quiet_NaN();
 				for (std::size_t s = 0; s < std::size(sides); ++s) {
 					const std::int32_t nx = particle.x + sides[s].x;
 					const std::int32_t ny = particle.y + sides[s].y;
@@ -278,17 +289,15 @@ World &World::diffuseHeat(const StepContext		&context,
 						if (thermal.airConductivity <= 0.0f) continue;
 						if (std::isnan(ambient))
 							ambient = ambientAt(particle, thermal);
-						const float g =
-							rate * h * harmonic(ki, thermal.airConductivity);
-						delta += g * (ambient - particle.temperature) / ci;
+						delta += withAir[particle.material] *
+								 (ambient - particle.temperature);
 						continue;
 					}
 					if (other < 0) continue;
 					const Particle &neighbour =
 						_particles[static_cast<std::size_t>(other)];
-					const float kj = conductivity[neighbour.material];
-					delta += rate * h * harmonic(ki, kj) *
-							 (neighbour.temperature - particle.temperature) / ci;
+					delta += row[neighbour.material] *
+							 (neighbour.temperature - particle.temperature);
 				}
 				_heatDelta[i] = delta;
 			}
