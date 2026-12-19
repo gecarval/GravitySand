@@ -27,6 +27,8 @@ SRC =	./classes/core/Object.cpp			\
 		./classes/game/MaterialRegistry.cpp	\
 		./classes/game/World.cpp			\
 		./classes/game/WorldThermal.cpp		\
+		./classes/game/WorldGravity.cpp		\
+		./classes/game/GravityField.cpp		\
 		./classes/game/ReactionTable.cpp	\
 		./classes/game/Brush.cpp			\
 		./classes/game/MaterialPalette.cpp	\
@@ -82,10 +84,11 @@ debug:
 # determinism, sinking, levelling, gas bands. `make test SAN=1` adds ASan/UBSan.
 TEST_SRC = ./tests/sim_test.cpp ./classes/game/World.cpp \
 		   ./classes/game/WorldThermal.cpp ./classes/game/ReactionTable.cpp \
+		   ./classes/game/WorldGravity.cpp ./classes/game/GravityField.cpp \
 		   ./classes/game/Substance.cpp ./classes/game/MaterialRegistry.cpp \
 		   ./classes/game/Random.cpp ./classes/game/Settings.cpp \
 		   ./classes/core/Object.cpp
-TEST_FLAGS = $(if $(SAN),-O1 -g -fsanitize=address$(,)undefined,-O2 -g)
+TEST_FLAGS = -fopenmp $(if $(SAN),-O1 -g -fsanitize=address$(,)undefined,-O2 -g)
 , := ,
 
 test:

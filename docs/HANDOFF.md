@@ -1,8 +1,8 @@
 # Handoff: where the falling-sand engine stands
 
-Branch `feat/falling-sand-engine`. M0 to M3 from `docs/ROADMAP.md` are done;
+Branch `feat/falling-sand-engine`. M0 to M4 from `docs/ROADMAP.md` are done;
 the roadmap has the full decisions and edge cases per milestone. Next is
-**M4: Barnes–Hut gravity**.
+**M5: GPU path** (profile with Tracy first).
 
 ## Run and test
 
@@ -39,8 +39,15 @@ the roadmap has the full decisions and edge cases per milestone. Next is
   reactions, which the older tests use).
 - `WorldThermal.cpp`: the `World` methods for heat diffusion (`diffuseHeat`,
   `heatChunks`), reactions (`react`, `tryReaction`, `convert`), `addHeat`
-  (heat brush) and `countWater`. A tick is scan → heat → reactions →
-  despawn → settle.
+  (heat brush) and `countWater`. A tick is gravity → scan → heat →
+  reactions → despawn → settle.
+- `GravityField`: flat Barnes–Hut quadtree over point masses (`build`, `at`,
+  `direct` for tests).
+- `WorldGravity.cpp`: the `World` side of gravity. Block masses and fields
+  live in `Chunk` (`blockMass`, `fieldX/Y/Phi`); `localGravity()` /
+  `gravityAtPoint()` give what a particle feels (pull, up, 8-direction
+  down, height); `applyGravity()` fills the per-particle `StepContext`
+  during the scan. Attractors and the gravity overlays are here too.
 - `Brush`, `MaterialPalette`, `Hud` (overlay + status bar + legend),
   `CameraController`, `SimClock` (fixed timestep), `Random` (xoshiro256**),
   `Notifications`, `Heatmap`, `GLFunctions` (compute loader from
@@ -66,8 +73,6 @@ the roadmap has the full decisions and edge cases per milestone. Next is
 
 ## Not done / known gaps
 
-- N-body gravity was removed in M1 with the old Particle/QuadTree; it comes
-  back in M4 (flat Barnes–Hut with θ, potential φ for gas bands).
 - Single-threaded update; the checkerboard multithreading is parked for M5.
 - Load world is a placeholder (M6).
 - Nothing was tested with a real mouse in the last sessions: the brush,
@@ -91,8 +96,25 @@ the roadmap has the full decisions and edge cases per milestone. Next is
 - The ground height is computed whenever heat with a lapse rate or reactions
   are on, not only for gas bands (`minHeight` and the ambient need it).
 
-## M4 starting points
+- M4 UI (right-click attractor menu, gravity overlays, Gravity tab
+  sliders) builds but was never run in a window.
 
-- Gas bands and the ambient lapse both use `StepContext.ground/up`; they
-  switch to φ together.
-- Profile with Tracy before optimising (see M5).
+## M4 things that bit us (don't undo them)
+
+- Uniform-only gravity keeps the old global path (`_fieldMode` false); the
+  M1–M3 tests depend on its exact behaviour and it is the cheapest.
+- `displace()` reads `_downX/_downY/_hasDown`; in field mode
+  `applyGravity()` sets them for the particle being stepped.
+- Height above the surface divides Δφ by √(g · g_surface), not by g: by g
+  alone an atmosphere around a planet comes out squeezed by r/R.
+- Substances must read `context.height`, never recompute it from position
+  and `ground` (that is only right under uniform gravity).
+- The Barnes–Hut accuracy test puts one mass per block, as the world does;
+  random points closer than a block get merged by design.
+
+## M5 starting points
+
+- Profile with Tracy (zones: gravity build / field evaluation, scan, heat,
+  reactions, ground and surface percentile, texture uploads).
+- `GravityField` is already flat (nodes + child indices): upload `_nodes`
+  and the block centres to SSBOs and port `at()` to a compute shader.

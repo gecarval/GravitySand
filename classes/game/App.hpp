@@ -3,6 +3,7 @@
 
 #include "Brush.hpp"
 #include "CameraController.hpp"
+#include "ContextMenu.hpp"
 #include "Focus.hpp"
 #include "Hud.hpp"
 #include "MaterialPalette.hpp"
@@ -39,6 +40,10 @@ class App : public Object {
 	MainMenu			   _mainMenu;
 	PauseMenu			   _pauseMenu;
 	std::unique_ptr<MaterialPalette> _palette;
+	ContextMenu			   _worldMenu;
+	raylib::Vector2		   _menuAt;
+	raylib::Vector2		   _rightPress;
+	bool				   _rightClicking;
 	Scene				   _scene;
 	bool				   _pauseOpen;
 	bool				   _pausedBeforeMenu;
@@ -49,6 +54,8 @@ class App : public Object {
 	static constexpr const char *_materialsPath = "config/materials.json";
 	static constexpr const char *_reactionsPath = "config/reactions.json";
 	static constexpr float		 _paletteMargin = 8.0f;
+	static constexpr float		 _clickMaxDrag = 5.0f;
+	static constexpr float		 _attractorPickRadius = 20.0f;
 	static constexpr raylib::Color _background = raylib::Color(3, 3, 10, 255);
 
 	App &applySettings();
@@ -64,6 +71,8 @@ class App : public Object {
 	App &openPauseMenu();
 	App &closePauseMenu();
 	App &handleShortcuts();
+	App &buildWorldMenu();
+	bool updateWorldMenu(bool mouseOverUI);
 	App &updateFrame();
 	App &drawFrame();
 

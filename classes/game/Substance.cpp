@@ -226,16 +226,19 @@ Gas::Gas(const Properties &properties) : Substance(properties) {
 // band of the configured thickness, so gases form a layer instead of a sheet.
 float Gas::bandHeight(const StepContext &context,
 					  const Particle	&particle) const noexcept {
-	float centre = 0.0f;
-	if (_properties.height >= 0.0f)
-		centre = _properties.height;
-	else if (_properties.density <= 0.0f)
-		centre = context.scaleHeight * 10.0f;
-	else if (_properties.density < context.airDensity)
-		centre = context.scaleHeight *
-				 std::log(context.airDensity / _properties.density);
+	const float centre =
+		bandCentre(_properties, context.airDensity, context.scaleHeight);
 	const float spread = static_cast<float>(particle.shade) / 255.0f - 0.5f;
 	return std::max(0.0f, centre + spread * context.bandThickness);
+}
+
+float Gas::bandCentre(const Properties &properties, float airDensity,
+					 float scaleHeight) noexcept {
+	if (properties.height >= 0.0f) return properties.height;
+	if (properties.density <= 0.0f) return scaleHeight * 10.0f;
+	if (properties.density < airDensity)
+		return scaleHeight * std::log(airDensity / properties.density);
+	return 0.0f;
 }
 
 // Banded gases are pushed toward their height above the ground like a
@@ -257,10 +260,7 @@ void Gas::step(World &world, std::size_t index,
 	int	  heading = fallDirection(context);
 	bool  alive = true;
 	if (banded) {
-		const float height = (particle.x + particle.offsetX) * context.upX +
-							 (particle.y + particle.offsetY) * context.upY -
-							 context.ground;
-		error = bandHeight(context, particle) - height;
+		error = bandHeight(context, particle) - context.height;
 		const float limit =
 			context.gravity * std::max(std::abs(_properties.gravityScale), 0.05f);
 		const float push = std::clamp(error * context.stiffness, -limit, limit);

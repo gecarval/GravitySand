@@ -52,6 +52,13 @@ class Settings : public Object {
 		float uniformStrength = 50.0f;
 		float uniformAngle = 90.0f;
 		float maxSpeed = 8.0f;
+		bool  nbody = false;
+		float strength = 8.0f;
+		float theta = 0.6f;
+		float softening = 3.0f;
+		float minimum = 2.0f;
+		float gasMass = 0.0f;
+		float attractorMass = 20000.0f;
 	};
 
 	struct Atmosphere {
@@ -87,6 +94,10 @@ class Settings : public Object {
 		bool  worldBorder = true;
 		bool  chunkBorders = false;
 		bool  reactionFlash = true;
+		bool  showTree = false;
+		bool  showMassCentres = false;
+		bool  showField = false;
+		bool  showBands = false;
 	};
 
 	enum class BrushShape : std::size_t { Circle, Square };

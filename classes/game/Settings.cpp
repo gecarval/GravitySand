@@ -100,6 +100,27 @@ Settings::Settings() {
 		   gravity.uniformAngle, 0, 360, 1);
 	number(gravitySection, "maxSpeed", "Max speed (cells per tick)",
 		   gravity.maxSpeed, 1, 32, 1);
+	toggle(gravitySection, "nbody", "N-body gravity (Barnes-Hut)",
+		   gravity.nbody);
+	const auto hasNbody = [this] { return gravity.nbody; };
+	number(gravitySection, "strength", "G (n-body strength)", gravity.strength,
+		   0, 100, 0.1f)
+		.visible = hasNbody;
+	number(gravitySection, "theta", "Theta (accuracy, lower = exact)",
+		   gravity.theta, 0.1f, 1.5f, 0.05f)
+		.visible = hasNbody;
+	number(gravitySection, "softening", "Softening (cells)",
+		   gravity.softening, 0.5f, 32, 0.5f)
+		.visible = hasNbody;
+	number(gravitySection, "gasMass", "Gas mass (0 = gases weigh nothing)",
+		   gravity.gasMass, 0, 1, 0.01f)
+		.visible = hasNbody;
+	number(gravitySection, "minimum",
+		   "Weakest pull that still means down (cells/s2)", gravity.minimum,
+		   0, 50, 0.1f);
+	number(gravitySection, "attractorMass",
+		   "Mass of new attractors (right click)", gravity.attractorMass, 0,
+		   1000000, 100);
 
 	Section &atmosphereSection = addSection("atmosphere", "Air");
 	toggle(atmosphereSection, "enabled", "Gases settle in height bands",
@@ -150,6 +171,13 @@ Settings::Settings() {
 		   render.chunkBorders);
 	toggle(renderSection, "reactionFlash", "Flash cells that just reacted",
 		   render.reactionFlash);
+	toggle(renderSection, "showTree", "Gravity: quadtree", render.showTree);
+	toggle(renderSection, "showMassCentres", "Gravity: centres of mass",
+		   render.showMassCentres);
+	toggle(renderSection, "showField", "Gravity: field arrows",
+		   render.showField);
+	toggle(renderSection, "showBands", "Gravity: height contours and bands",
+		   render.showBands);
 
 	Section &brushSection = addSection("brush", "Brush");
 	choice(brushSection, "tool", "Tool (H heat, C cool, 1-0 paint)",

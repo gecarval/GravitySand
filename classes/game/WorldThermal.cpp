@@ -21,17 +21,12 @@ bool isAir(World::Cell cell) noexcept {
 
 } // namespace
 
-float World::heightOf(const Particle	&particle,
-					  const StepContext &context) const noexcept {
-	return (particle.x + particle.offsetX) * context.upX +
-		   (particle.y + particle.offsetY) * context.upY - context.ground;
-}
-
 // Air gets colder with height above the ground, so high clouds can snow.
-float World::ambientAt(const Particle &particle, const StepContext &context,
-					   const Settings::Thermal &thermal) const noexcept {
-	if (!context.hasDown || thermal.lapseRate <= 0.0f) return thermal.ambient;
-	const float height = std::max(0.0f, heightOf(particle, context));
+float World::ambientAt(Particle &particle, const Settings::Thermal &thermal) {
+	if (thermal.lapseRate <= 0.0f) return thermal.ambient;
+	const LocalGravity gravity = localGravity(particle, false);
+	if (!gravity.hasDown) return thermal.ambient;
+	const float height = std::max(0.0f, gravity.height);
 	return std::max(absoluteZero, thermal.ambient - thermal.lapseRate * height);
 }
 
@@ -132,7 +127,7 @@ World &World::diffuseHeat(const StepContext		&context,
 					if (air) {
 						if (thermal.airConductivity <= 0.0f) continue;
 						if (std::isnan(ambient))
-							ambient = ambientAt(particle, context, thermal);
+							ambient = ambientAt(particle, thermal);
 						const float g =
 							rate * h * harmonic(ki, thermal.airConductivity);
 						_heatDelta[i] +=
@@ -281,7 +276,6 @@ World &World::removeDuringReactions(std::size_t index, std::size_t start) {
 }
 
 bool World::tryReaction(std::size_t index, const ReactionTable::Reaction &rule,
-						const StepContext		&context,
 						const Settings::Thermal &thermal, std::size_t start) {
 	using Kind = ReactionTable::Kind;
 	const Particle &particle = _particles[index];
@@ -289,8 +283,10 @@ bool World::tryReaction(std::size_t index, const ReactionTable::Reaction &rule,
 		!(rule.above ? particle.temperature > rule.threshold
 					 : particle.temperature < rule.threshold))
 		return false;
-	if (rule.minHeight >= 0.0f && context.hasDown &&
-		heightOf(particle, context) < rule.minHeight)
+	const LocalGravity gravity =
+		localGravity(_particles[index], false);
+	if (rule.minHeight >= 0.0f && gravity.hasDown &&
+		gravity.height < rule.minHeight)
 		return false;
 	if (rule.neighbours > 0 &&
 		countAround(particle, rule.from, rule.to) < rule.neighbours)
@@ -302,8 +298,8 @@ bool World::tryReaction(std::size_t index, const ReactionTable::Reaction &rule,
 	}
 	Target target{Cell::Blocked, 0, 0};
 	if (rule.kind == Kind::Emit) {
-		const int		down = context.hasDown
-								   ? context.down
+		const int		down = gravity.hasDown
+								   ? gravity.down
 								   : static_cast<int>(_random.below(8));
 		const Direction step = directionAt(down);
 		target = resolve(particle.x + step.x, particle.y + step.y);
@@ -359,7 +355,7 @@ World &World::react(const StepContext &context, const Settings::Thermal &thermal
 		for (std::size_t r : _reactions->rulesFor(_particles[i].material)) {
 			const ReactionTable::Reaction &rule = _reactions->at(r);
 			if (!rule.enabled) continue;
-			if (tryReaction(i, rule, context, thermal, start)) {
+			if (tryReaction(i, rule, thermal, start)) {
 				++_reactionCounts[r];
 				break;
 			}

@@ -22,6 +22,18 @@ struct Particle {
 
 	static constexpr std::uint8_t parityBit = 1u << 0;
 	static constexpr std::uint8_t flowBit = 1u << 1;
+	static constexpr std::uint8_t downShift = 2;
+	static constexpr std::uint8_t downMask = 7u << downShift;
+	static constexpr std::uint8_t downValidBit = 1u << 5;
+
+	// The gravity direction (0..7) chosen last tick, for hysteresis.
+	bool hasDown() const noexcept { return (state & downValidBit) != 0; }
+	int	 down() const noexcept { return (state & downMask) >> downShift; }
+	void setDown(int direction) noexcept {
+		state = static_cast<std::uint8_t>(
+			(state & ~downMask) | downValidBit |
+			((static_cast<unsigned>(direction) & 7u) << downShift));
+	}
 
 	int	 flow() const noexcept { return (state & flowBit) ? -1 : 1; }
 	void setFlow(int direction) noexcept {

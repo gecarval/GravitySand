@@ -47,6 +47,7 @@ struct StepContext {
 	int	  maxCells;
 	bool  atmosphere;
 	float ground;
+	float height;
 	float airDensity;
 	float scaleHeight;
 	float stiffness;
@@ -152,6 +153,9 @@ class Gas : public Substance {
 	void		  step(World &world, std::size_t index,
 					   const StepContext &context) const override;
 	raylib::Color colorOf(const Particle &particle) const override;
+
+	static float bandCentre(const Properties &properties, float airDensity,
+							float scaleHeight) noexcept;
 
 	std::string_view className() const noexcept override;
 };

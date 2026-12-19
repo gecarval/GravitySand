@@ -385,57 +385,66 @@ unknown rules are skipped with a warning.
 - Vapour takes ~40 s to cool enough to condense with the default air
   conductivity; raise it (Heat tab) for a faster cycle.
 
-## M4: Barnes–Hut gravity (CPU, correct)
+## M4: Barnes–Hut gravity (CPU, correct) ✅
 
-**Tasks**
-- [ ] A flat quadtree (nodes in a `std::vector`, child indices, no `new` /
-      `delete` per frame) rebuilt each tick from particle positions. Bounds
-      come from the grid in Fixed mode, and from the box around the occupied
-      chunks in Infinite mode (rounded up to a power of two so the tree is
-      stable from frame to frame). Positions are made relative to the tree's
-      centre before going to floats.
-- [ ] Replace the old `Gravity::attract(QuadTree)` (no θ test, only looks
-      at parent siblings) and `QuadTree::clear` (`delete this`).
-- [ ] θ-criterion traversal (`size / dist < θ`) with softening `ε`, run in
-      parallel over particles with OpenMP. Returns acceleration **and**
-      potential φ.
-- [ ] Gas height bands switch from uniform-gravity height to φ, so the
-      atmosphere wraps around whatever mass there is.
-- [ ] Mixing modes: `Uniform` / `N-body` / `Both`, plus point attractors you
-      can place.
-- [ ] Rounding local gravity to 8 directions for the CA rules. When the
-      gravity is too weak (`|a| < gMin`) the particle floats and doesn't fall
-      in any direction.
-- [ ] A mass threshold so empty and sleeping regions are cheap. Static solids
-      can be cached as a fixed mass field.
+**Done**
+- [x] `GravityField` (`classes/game/GravityField.*`): a flat quadtree (nodes
+      in one `std::vector` with child indices) rebuilt every tick. The root
+      is a power-of-two square snapped to the block grid, so the tree keeps
+      its shape while nothing grows; positions are relative to its centre.
+- [x] The tree is built over 4×4-cell **blocks** of mass, not particles:
+      subdivision stops at the block size, and masses landing in the same
+      smallest leaf merge. Blocks are summed only in awake chunks; sleeping
+      chunks keep their cached blocks (the "static solids" mass cache).
+- [x] θ walk with an explicit stack, Barnes' offset criterion (a node whose
+      centre of mass sits off its middle must be further away) and softening
+      ε. Returns acceleration **and** potential φ. Against the direct sum:
+      θ 0.1 → 0.03% mean force error, θ 0.6 (default) → 1.4% mean, 6%
+      worst, φ within 1%.
+- [x] The field is evaluated at every block centre of the awake chunks, in
+      parallel with OpenMP (`WorldGravity.cpp`); sleeping chunks refresh on
+      a staggered round-robin every 30 ticks. A particle reads its field by
+      bilinear interpolation between the four nearest block centres (the
+      tree is walked directly where no block has a field yet).
+- [x] Modes: uniform (unchanged fast path, global "down"), n-body, both, and
+      point attractors (right click) that work in any mode.
+- [x] Per-particle gravity rounded to 8 directions with hysteresis
+      (22.5° + 7.5°, the last direction is kept in 3 spare `state` bits).
+      Under `gMin` a particle has no "down" and floats.
+- [x] Gas bands and the ambient lapse use φ: height = (φ − φ_surface) /
+      √(g · g_surface), where φ_surface is the 99th percentile of φ over the
+      blocks with solids or liquids and g_surface the mean pull over the
+      outermost 5%. That is the exact radial distance around a point mass
+      and the plain height under uniform gravity, so the atmosphere wraps
+      around whatever mass there is.
+- [x] Chunks are scanned deepest-φ first, each from its own downstream side.
 
-**UI/UX**: sliders for θ, G, ε and the uniform-g angle and strength. Overlay
-toggles: quadtree, mass centres, field arrows at a sample of points, and
-height bands (contour lines of φ with each gas's band shaded). Atmosphere
-sliders: `ρ0`, scale height `H`, lapse rate, per-gas target height. Right-click
-context menu to "Place attractor / Remove attractor".
+**UI/UX**: Gravity tab: N-body toggle, G, θ, softening, gas mass, minimum
+pull, mass of new attractors. Right click (a right drag still pans) opens
+Place / Remove attractor here / Remove all. Render tab: quadtree, centres of
+mass, field arrows (red where the pull is below the minimum), height
+contours (every 16 cells) with each banded gas's band shaded. Status bar: g
+and height under the mouse. Overlay: gravity mode, tree nodes, field
+samples, gravity ms, attractors. The Planet preset reminds you to turn on
+n-body.
 
-**Edge cases**
-- A particle exactly at a mass centre, or two particles very close: softening
-  prevents divide-by-zero and huge kicks.
-- Collapse to a single point: the grid stops overlap, so mass builds up as a
-  pile around the core. Confirm the core doesn't jitter where gravity is close
-  to zero (`gMin`).
-- Many particles in one cell's footprint: stop subdividing at the cell size.
-- The direction rounding near 45° flipping every tick. Add hysteresis on the
-  chosen direction.
-- Energy blowing up with large `dt`: a stable integrator (semi-implicit Euler
-  first, leapfrog as an option) and a speed cap.
-- Gases counting toward the mass they float on: give gases a tiny or zero
-  gravitational mass (setting), or a big cloud layer shifts the planet's own
-  centre.
-- φ changing as the planet grows or merges: bands move with it, gas drifts to
-  the new height instead of snapping.
-- Gas between two planets (φ saddle point): it settles to whichever side is
-  lower and must not oscillate. Damping on gas velocity.
-- φ is only relative: measure height from `φ_surface`, the potential at the
-  outermost solid/liquid cell along the gravity direction, not from an
-  absolute value.
+**Edge cases handled** (headless tests, ASan/UBSan): softening keeps the
+pull finite at a mass; a loose ring falls onto a planet and piles around the
+core, which settles (mean speed 0, nothing stepping, no jitter); vapour forms
+a shell all the way round at its band height (37.6 cells, 34.7 expected);
+gas between two planets settles (mean speed 0.4 cells/s); an attractor in an
+empty world gathers sand around it; zero pull leaves particles where they
+are; same seed, same world with the parallel field evaluation.
+
+**Notes**
+- Gas gravitational mass is a setting, zero by default.
+- The integrator is semi-implicit Euler with the existing speed cap; no
+  leapfrog option was needed for stability so far.
+- Cost on the default 640×360 Planet preset (40k particles, 4 threads):
+  1.5 ms of gravity per tick while it settles, 0.5 ms once settled.
+- Gravity is only read where a block has a field. A particle that flies
+  into an empty chunk walks the tree once per tick until that chunk gets a
+  field on the next tick.
 
 ## M5: GPU path
 

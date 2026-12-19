@@ -32,6 +32,23 @@ std::string Hud::stateText(const Frame &frame) const {
 	return text;
 }
 
+std::string Hud::gravityText(const Frame &frame) const {
+	const Settings::Gravity &gravity = frame.settings.gravity;
+	std::string				 text = "Gravity:";
+	if (gravity.uniform && gravity.uniformStrength > 0.0f)
+		text += TextFormat(" uniform %.0f", gravity.uniformStrength);
+	if (gravity.nbody)
+		text += TextFormat(" n-body (%zu nodes, %zu samples)",
+						   frame.world.getGravityField().getNodes().size(),
+						   frame.world.getFieldEvaluations());
+	if (!frame.world.getAttractors().empty())
+		text += TextFormat(" %zu attractors", frame.world.getAttractors().size());
+	if (frame.world.isFieldMode())
+		text += TextFormat(", %.2f ms", frame.world.getGravityMs());
+	if (text == "Gravity:") text += " none";
+	return text;
+}
+
 // Reactions in the last second, with the busiest two.
 std::string Hud::reactionText(const Frame &frame) const {
 	const ReactionTable			   *table = frame.world.getReactions();
@@ -77,6 +94,7 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 		TextFormat("Chunks %zu (%zu awake)%s", frame.world.getChunkCount(),
 				   frame.world.getAwakeChunkCount(),
 				   frame.world.isChunkLimitHit() ? ", limit reached" : ""),
+		gravityText(frame),
 		reactionText(frame),
 		TextFormat("Water total %zu (water, vapour, cloud, ice, snow)",
 				   frame.world.countWater()),
@@ -124,6 +142,10 @@ std::string Hud::pointerText(const Frame &frame) const {
 						   static_cast<long long>(floorDiv(cellX, size)),
 						   static_cast<long long>(floorDiv(cellY, size)));
 	}
+	const World::LocalGravity gravity = frame.world.gravityAtPoint(mouse.x, mouse.y);
+	if (gravity.strength > 0.0f)
+		text += TextFormat("   g %.1f%s  h %.0f", gravity.strength,
+						   gravity.hasDown ? "" : " (floats)", gravity.height);
 	return text + "   " + particleText(frame, cellX, cellY);
 }
 

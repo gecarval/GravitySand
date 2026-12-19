@@ -35,6 +35,7 @@ class Hud : public Object {
 							 std::int64_t cellY) const;
 	std::string stateText(const Frame &frame) const;
 	std::string reactionText(const Frame &frame) const;
+	std::string gravityText(const Frame &frame) const;
 	const Hud  &drawOverlay(const Frame &frame) const;
 	const Hud  &drawStatusBar(const Frame &frame) const;
 	const Hud  &drawLegend(const Frame &frame) const;

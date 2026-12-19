@@ -2,6 +2,7 @@
 #define WORLD_HPP
 
 #include "Chunk.hpp"
+#include "GravityField.hpp"
 #include "Substance.hpp"
 #include "MaterialRegistry.hpp"
 #include "Object.hpp"
@@ -32,6 +33,19 @@ class World : public Object {
 		std::int32_t x;
 		std::int32_t y;
 		float		 time;
+	};
+
+	// Gravity as one particle feels it: the pull, "up", the direction it
+	// falls in (8 directions) and its height above the surface.
+	struct LocalGravity {
+		float x = 0.0f;
+		float y = 0.0f;
+		float strength = 0.0f;
+		float upX = 0.0f;
+		float upY = 0.0f;
+		float height = 0.0f;
+		int	  down = 2;
+		bool  hasDown = false;
 	};
 
 	static constexpr float absoluteZero = -273.15f;
@@ -74,6 +88,22 @@ class World : public Object {
 	float												_rateTimer;
 	std::vector<Flash>									_flashes;
 	std::size_t											_clamped;
+	GravityField										_gravity;
+	std::vector<GravityField::Mass>						_masses;
+	std::vector<GravityField::Mass>						_attractors;
+	bool												_fieldMode;
+	bool												_uniformOn;
+	float												_uniformX;
+	float												_uniformY;
+	float												_uniformStrength;
+	int													_uniformDown;
+	float												_gMin;
+	float												_phiSurface;
+	float												_gSurface;
+	std::uint64_t										_tick;
+	std::size_t											_fieldEvaluations;
+	float												_gravityMs;
+	int													_blocks;
 
 	static constexpr int   _wakeTicks = 3;
 	static constexpr int   _freeAfterTicks = 600;
@@ -89,6 +119,9 @@ class World : public Object {
 	static constexpr float _maxPairCoefficient = 0.25f;
 	static constexpr float _flashSeconds = 0.3f;
 	static constexpr std::size_t _maxFlashes = 8192;
+	static constexpr int		 _blockSize = 4;
+	static constexpr std::uint64_t _fieldRefreshTicks = 30;
+	static constexpr float		 _directionSlack = 7.5f;
 
 	static std::uint64_t key(std::int32_t chunkX, std::int32_t chunkY) noexcept;
 	Chunk			   *findChunk(std::int32_t chunkX, std::int32_t chunkY) const;
@@ -115,11 +148,8 @@ class World : public Object {
 	World			  &scan(Chunk &chunk, const StepContext &context);
 	World			  &despawnFar();
 	World			  &settleChunks();
-	float			   heightOf(const Particle &particle,
-								const StepContext &context) const noexcept;
-	float			   ambientAt(const Particle &particle,
-								 const StepContext &context,
-								 const Settings::Thermal &thermal) const noexcept;
+	float			   ambientAt(Particle &particle,
+								 const Settings::Thermal &thermal);
 	std::int32_t	   indexAt(const Target &target) const;
 	std::vector<Chunk *> heatChunks();
 	World			  &diffuseHeat(const StepContext &context,
@@ -128,7 +158,6 @@ class World : public Object {
 							 const Settings::Thermal &thermal);
 	bool			   tryReaction(std::size_t index,
 								   const ReactionTable::Reaction &rule,
-								   const StepContext &context,
 								   const Settings::Thermal &thermal,
 								   std::size_t start);
 	int				   countAround(const Particle &particle, std::size_t a,
@@ -139,6 +168,18 @@ class World : public Object {
 							   float heat);
 	World			  &flash(std::int32_t x, std::int32_t y);
 	World			  &removeDuringReactions(std::size_t index, std::size_t start);
+	World			  &prepareGravity(const Settings &settings);
+	World			  &aggregateMass(Chunk &chunk, float gasMass);
+	World			  &evaluateFields();
+	World			  &findSurfacePotential();
+	bool			   blockField(std::int64_t blockX, std::int64_t blockY,
+								  GravityField::Sample &sample) const;
+	GravityField::Sample sampleField(float x, float y) const;
+	LocalGravity	   gravityFrom(GravityField::Sample sample, float x,
+								   float y) const noexcept;
+	int				   chooseDown(Particle &particle, float x, float y,
+								  bool remember) const noexcept;
+	World			  &applyGravity(StepContext &local, Particle &particle);
 	World			  &refreshPixels(Chunk &chunk);
 	raylib::Color	   pixelFor(const Chunk &chunk, const Particle &particle) const;
 
@@ -162,6 +203,12 @@ class World : public Object {
 	bool  erase(std::int32_t x, std::int32_t y);
 	bool  addHeat(std::int32_t x, std::int32_t y, float celsius);
 
+	World &addAttractor(float x, float y, float mass);
+	bool   removeAttractorNear(float x, float y, float radius);
+	World &clearAttractors();
+	const World &drawGravity(const Settings &settings, raylib::Rectangle view,
+							 float zoom) const;
+
 	Particle &particle(std::size_t index) noexcept;
 	Cell	  probe(std::int32_t x, std::int32_t y) const;
 	bool	  isBlocked(const Particle &particle, int direction) const;
@@ -171,6 +218,8 @@ class World : public Object {
 					 float accelerationY);
 	World	 &remove(std::size_t index);
 	World	 &keepAwake(std::size_t index);
+	LocalGravity localGravity(Particle &particle, bool remember);
+	LocalGravity gravityAtPoint(float x, float y) const;
 	Random	 &random() noexcept;
 
 	const Particle		   *particleAt(std::int32_t x, std::int32_t y) const;
@@ -191,6 +240,12 @@ class World : public Object {
 	const std::vector<std::size_t> &getReactionRates() const noexcept;
 	std::size_t				getClampedCount() const noexcept;
 	std::size_t				countWater() const noexcept;
+	bool					isFieldMode() const noexcept;
+	const GravityField	   &getGravityField() const noexcept;
+	const std::vector<GravityField::Mass> &getAttractors() const noexcept;
+	std::size_t				getFieldEvaluations() const noexcept;
+	float					getGravityMs() const noexcept;
+	float					getSurfacePotential() const noexcept;
 
 	std::string_view className() const noexcept override;
 };

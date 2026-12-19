@@ -20,7 +20,11 @@ World::World(const Settings::World &config, const MaterialRegistry &materials,
 	  _parity(0), _chunkLimitHit(false), _awakeChunks(0), _stepped(0),
 	  _sleepEnabled(true), _sleepTicks(10), _renderMode(0), _hasDown(false),
 	  _downX(0.0f), _downY(0.0f), _ground(0.0f), _rateTimer(0.0f),
-	  _clamped(0) {
+	  _clamped(0), _gravity(static_cast<float>(_blockSize)), _fieldMode(false),
+	  _uniformOn(false), _uniformX(0.0f), _uniformY(0.0f),
+	  _uniformStrength(0.0f), _uniformDown(2), _gMin(0.0f),
+	  _phiSurface(0.0f), _gSurface(0.0f), _tick(0), _fieldEvaluations(0), _gravityMs(0.0f),
+	  _blocks(config.getChunkCells() / _blockSize) {
 	_particles.reserve(_capacity);
 	_isWater.assign(_materials.size(), 0);
 	for (const char *name : {"Water", "Water vapour", "Cloud", "Ice", "Snow"}) {
@@ -442,37 +446,57 @@ World &World::spawnPreset() {
 	return *this;
 }
 
+// The parts of a tick's context every particle shares. With n-body gravity
+// or attractors the pull differs per particle and is filled in by
+// applyGravity() during the scan; uniform gravity alone stays global.
 StepContext World::contextFor(float dt, const Settings &settings) {
 	const Settings::Gravity &gravity = settings.gravity;
 	StepContext				 context{};
 	context.dt = dt;
 	context.maxCells = static_cast<int>(gravity.maxSpeed);
 	context.down = 2;
-	_hasDown = false;
-	if (!gravity.uniform || gravity.uniformStrength <= 0.0f) return context;
-	const float radians =
-		gravity.uniformAngle * std::numbers::pi_v<float> / 180.0f;
-	_downX = std::cos(radians);
-	_downY = std::sin(radians);
-	_hasDown = true;
-	context.gravity = gravity.uniformStrength;
-	context.gravityX = _downX * gravity.uniformStrength;
-	context.gravityY = _downY * gravity.uniformStrength;
-	context.upX = -_downX;
-	context.upY = -_downY;
-	context.down = static_cast<int>(std::lround(gravity.uniformAngle / 45.0f));
-	context.down = ((context.down % 8) + 8) % 8;
-	context.hasDown = true;
 	context.atmosphere = settings.atmosphere.enabled;
 	context.airDensity = settings.atmosphere.airDensity;
 	context.scaleHeight = settings.atmosphere.scaleHeight;
 	context.stiffness = settings.atmosphere.stiffness;
 	context.bandThickness = settings.atmosphere.bandThickness;
+	_hasDown = false;
+	_gMin = gravity.minimum;
+	_uniformOn = gravity.uniform && gravity.uniformStrength > 0.0f;
+	_uniformX = 0.0f;
+	_uniformY = 0.0f;
+	_uniformStrength = 0.0f;
+	if (_uniformOn) {
+		const float radians =
+			gravity.uniformAngle * std::numbers::pi_v<float> / 180.0f;
+		_downX = std::cos(radians);
+		_downY = std::sin(radians);
+		_hasDown = true;
+		_uniformStrength = gravity.uniformStrength;
+		_uniformX = _downX * gravity.uniformStrength;
+		_uniformY = _downY * gravity.uniformStrength;
+		_uniformDown =
+			static_cast<int>(std::lround(gravity.uniformAngle / 45.0f));
+		_uniformDown = ((_uniformDown % 8) + 8) % 8;
+		context.gravity = gravity.uniformStrength;
+		context.gravityX = _uniformX;
+		context.gravityY = _uniformY;
+		context.upX = -_downX;
+		context.upY = -_downY;
+		context.down = _uniformDown;
+		context.hasDown = true;
+	}
+	_fieldMode = gravity.nbody || !_attractors.empty();
+	if (_fieldMode) {
+		prepareGravity(settings);
+		return context;
+	}
 	const bool needsGround =
 		context.atmosphere ||
 		(settings.thermal.enabled && settings.thermal.lapseRate > 0.0f) ||
 		(settings.thermal.reactions && _reactions != nullptr);
-	if (needsGround) _ground = groundHeight(context.upX, context.upY);
+	if (_uniformOn && needsGround)
+		_ground = groundHeight(context.upX, context.upY);
 	context.ground = _ground;
 	return context;
 }
@@ -526,12 +550,31 @@ float World::groundHeight(float upX, float upY) const {
 	return highest;
 }
 
-// Downstream chunks go first, so a falling column moves as one piece.
+// Downstream chunks go first, so a falling column moves as one piece. With
+// a gravity field "downstream" is the lower potential at the chunk centre.
 std::vector<Chunk *>
 World::awakeChunksInOrder(const StepContext &context) const {
 	std::vector<Chunk *> chunks;
 	for (const auto &[id, chunk] : _chunks)
 		if (chunk->awake > 0) chunks.push_back(chunk.get());
+	if (_fieldMode) {
+		const float half = static_cast<float>(_size) * 0.5f;
+		std::vector<std::pair<float, Chunk *>> keyed;
+		keyed.reserve(chunks.size());
+		for (Chunk *chunk : chunks)
+			keyed.emplace_back(
+				sampleField(static_cast<float>(chunk->chunkX * _size) + half,
+							static_cast<float>(chunk->chunkY * _size) + half)
+					.potential,
+				chunk);
+		std::stable_sort(keyed.begin(), keyed.end(),
+						 [](const auto &a, const auto &b) {
+							 return a.first < b.first;
+						 });
+		for (std::size_t i = 0; i < keyed.size(); ++i)
+			chunks[i] = keyed[i].second;
+		return chunks;
+	}
 	if (!context.hasDown) return chunks;
 	const float gx = context.gravityX;
 	const float gy = context.gravityY;
@@ -548,8 +591,19 @@ World::awakeChunksInOrder(const StepContext &context) const {
 // a cell visited later is skipped by its parity bit. Sleeping particles
 // are skipped too.
 World &World::scan(Chunk &chunk, const StepContext &context) {
-	const Direction down = context.hasDown ? directionAt(context.down)
-										   : Direction{0, 1};
+	int	 scanDown = context.down;
+	bool scanHasDown = context.hasDown;
+	if (_fieldMode) {
+		const float			half = static_cast<float>(_size) * 0.5f;
+		const LocalGravity centre = gravityAtPoint(
+			static_cast<float>(chunk.chunkX * _size) + half,
+			static_cast<float>(chunk.chunkY * _size) + half);
+		scanDown = centre.down;
+		scanHasDown = centre.hasDown;
+	}
+	const Direction down =
+		scanHasDown ? directionAt(scanDown) : Direction{0, 1};
+	StepContext local = context;
 	const bool rows = std::abs(down.y) >= std::abs(down.x);
 	const int  majorSign = rows ? down.y : down.x;
 	const bool majorFromEnd = majorSign > 0;
@@ -572,8 +626,9 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 			if (_sleepEnabled && particle.still >= _sleepTicks) continue;
 			if (particle.still < 255) ++particle.still;
 			++_stepped;
+			applyGravity(local, particle);
 			_materials.at(particle.material)
-				.step(*this, static_cast<std::size_t>(index), context);
+				.step(*this, static_cast<std::size_t>(index), local);
 		}
 	}
 	return *this;
@@ -582,6 +637,7 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 World &World::step(float dt, const Settings &settings) {
 	_parity ^= 1;
 	_stepped = 0;
+	++_tick;
 	_sleepEnabled = settings.time.particleSleep;
 	_sleepTicks = static_cast<std::uint8_t>(settings.time.sleepTicks);
 	const StepContext context = contextFor(dt, settings);

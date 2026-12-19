@@ -172,6 +172,88 @@ static void m3(const MaterialRegistry &m) {
 	  CHECK(countOf(w, water) + countOf(w, snow) + countOf(w, ice) > minWater + total / 10, "no rain or snow came back"); }
 	(void)sand;
 }
+
+#include "GravityField.hpp"
+static double distanceFrom(const Particle &p, double cx, double cy) { return std::hypot(p.x + p.offsetX - cx, p.y + p.offsetY - cy); }
+static double percentileDistance(World &w, size_t material, double cx, double cy, double q) {
+	std::vector<double> d; for (size_t i = 0; i < w.getParticleCount(); ++i) if (w.particle(i).material == material) d.push_back(distanceFrom(w.particle(i), cx, cy));
+	if (d.empty()) return -1; std::sort(d.begin(), d.end()); return d[std::min(d.size() - 1, size_t(q * d.size()))];
+}
+static void m4(const MaterialRegistry &m) {
+	size_t sand = m.find("Sand"), stone = m.find("Stone"), vapour = m.find("Water vapour");
+	{ // Barnes-Hut against the direct sum
+	  Random r(7); std::vector<GravityField::Mass> masses;
+	  // One mass per 4x4 block, like the world feeds it.
+	  for (int by = -50; by < 50; ++by) for (int bx = -50; bx < 50; ++bx) { if (bx * bx + by * by > 2500 || !r.chance(0.5f)) continue; masses.push_back({1000 + bx * 4 + r.range(0, 4), -500 + by * 4 + r.range(0, 4), r.range(0.5f, 3)}); }
+	  for (float theta : {0.1f, 0.6f}) {
+		  GravityField f(4); f.build(masses, {}, {8, theta, 3});
+		  std::vector<GravityField::Sample> tree, exact;
+		  for (int i = 0; i < 300; ++i) { double x = 1000 + r.range(-400, 400), y = -500 + r.range(-400, 400); tree.push_back(f.at(x, y)); exact.push_back(f.direct(x, y, masses)); }
+		  double rms = 0; for (auto &b : exact) rms += b.x * b.x + b.y * b.y; rms = std::sqrt(rms / exact.size());
+		  double worst = 0, worstPhi = 0, mean = 0;
+		  for (size_t i = 0; i < tree.size(); ++i) {
+			  const double e = std::hypot(tree[i].x - exact[i].x, tree[i].y - exact[i].y) / rms; mean += e / tree.size();
+			  worst = std::max(worst, e);
+			  worstPhi = std::max(worstPhi, std::abs(tree[i].potential - exact[i].potential) / std::abs((double)exact[i].potential)); }
+		  printf("barnes-hut theta %.1f: %zu masses, %zu nodes, force error mean %.3f%% worst %.3f%% of rms, potential %.3f%%\n", theta, masses.size(), f.getNodes().size(), mean * 100, worst * 100, worstPhi * 100);
+		  CHECK(theta < 0.2f ? worst < 0.002 : (mean < 0.015 && worst < 0.1), "tree too far from the direct sum");
+		  CHECK(worstPhi < 0.01, "potential too far from the direct sum"); }
+	  GravityField f(4); f.build({{5, 5, 100}}, {}, {8, 0.6f, 3});
+	  auto at = f.at(5, 5); CHECK(std::isfinite(at.x) && std::isfinite(at.potential) && std::abs(at.x) < 1e-3f, "softening failed at the mass"); }
+	Settings s; s.world.width = 256; s.world.height = 256; s.world.preset = 0;
+	s.gravity.uniform = false; s.gravity.nbody = true;
+	const double cx = 128, cy = 128;
+	auto planet = [&](World &w) { for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) { double d = std::hypot(x + .5 - cx, y + .5 - cy); if (d < 20) w.spawn(stone, x, y, false); else if (d < 40) w.spawn(sand, x, y, false); } };
+	{ // planet: a loose ring falls onto the core and piles around it
+	  World w(s.world, m); planet(w);
+	  for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) { double d = std::hypot(x + .5 - cx, y + .5 - cy); if (d > 70 && d < 74) w.spawn(sand, x, y, false); }
+	  size_t n = w.getParticleCount(); double before = percentileDistance(w, sand, cx, cy, 0.99);
+	  run(w, s, 1800, "planet");
+	  double after = percentileDistance(w, sand, cx, cy, 0.99), inner = percentileDistance(w, sand, cx, cy, 0.01);
+	  double speed = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) speed += std::hypot(w.particle(i).velocityX, w.particle(i).velocityY); speed /= w.getParticleCount();
+	  printf("planet: %zu particles, outer sand radius %.1f -> %.1f, inner %.1f, mean speed %.2f, stepped %zu, awake chunks %zu, gravity %.2f ms, %zu field samples\n", w.getParticleCount(), before, after, inner, speed, w.getSteppedCount(), w.getAwakeChunkCount(), w.getGravityMs(), w.getFieldEvaluations());
+	  CHECK(w.getParticleCount() == n, "planet lost particles");
+	  CHECK(after < 52 && inner > 19, "sand didn't fall onto the planet (outer %.1f)", after);
+	  CHECK(speed < 1.0 && w.getSteppedCount() < n / 20, "planet never settles (speed %.2f, stepped %zu)", speed, w.getSteppedCount()); }
+	{ // atmosphere: vapour floats in a shell at its band height above the planet surface
+	  Settings t; t.world = s.world; t.gravity = s.gravity; t.thermal.reactions = false; World w(t.world, m); planet(w);
+	  for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) { double d = std::hypot(x + .5 - cx, y + .5 - cy); if (d > 42 && d < 46 && (x + y) % 2 == 0) w.spawn(vapour, x, y, false); }
+	  size_t n = w.getParticleCount(); run(w, t, 2400, "shell");
+	  double surface = percentileDistance(w, sand, cx, cy, 0.99), shell = percentileDistance(w, vapour, cx, cy, 0.5);
+	  int sectors[8] = {}; for (size_t i = 0; i < w.getParticleCount(); ++i) if (w.particle(i).material == vapour) { double a = std::atan2(w.particle(i).y - cy, w.particle(i).x - cx); sectors[int((a + 3.14159266) / 6.2832 * 8) % 8]++; }
+	  int covered = 0; for (int k : sectors) covered += k > 0;
+	  float expect = 50 * std::log(0.0012f / 0.0006f);
+	  printf("shell: surface r %.1f, vapour median r %.1f -> height %.1f (expect %.1f), sectors %d/8, count %zu\n", surface, shell, shell - surface, expect, covered, w.getParticleCount());
+	  CHECK(w.getParticleCount() == n, "shell lost particles");
+	  CHECK(std::abs(shell - surface - expect) < 10 && covered == 8, "gas shell wrong"); }
+	{ // attractor in an empty world pulls sand into a pile around it
+	  Settings t; t.world = s.world; t.gravity.uniform = false; World w(t.world, m);
+	  w.addAttractor(128, 128, 20000);
+	  for (int y = 40; y < 50; ++y) for (int x = 60; x < 80; ++x) w.spawn(sand, x, y, false);
+	  run(w, t, 900, "attractor");
+	  double far = percentileDistance(w, sand, 128, 128, 0.99);
+	  printf("attractor: sand within %.1f cells of it, field mode %d\n", far, w.isFieldMode());
+	  CHECK(far < 20 && w.isFieldMode(), "attractor didn't pull");
+	  CHECK(w.removeAttractorNear(130, 126, 10) && !w.removeAttractorNear(0, 0, 10) && w.getAttractors().empty(), "attractor removal"); }
+	{ // no pull at all: particles float where they are
+	  Settings t; t.world = s.world; t.gravity = s.gravity; t.gravity.strength = 0; World w(t.world, m);
+	  for (int y = 100; y < 110; ++y) for (int x = 100; x < 110; ++x) w.spawn(sand, x, y, false);
+	  unsigned long long h = hash(w); run(w, t, 200, "weightless");
+	  CHECK(hash(w) == h, "particles moved without gravity"); }
+	{ // two planets with gas between them (a saddle in the potential): it settles instead of oscillating
+	  Settings t; t.world = s.world; t.world.width = 320; t.world.height = 160; t.gravity = s.gravity; t.thermal.reactions = false; World w(t.world, m);
+	  for (int y = 0; y < 160; ++y) for (int x = 0; x < 320; ++x) { double a = std::hypot(x + .5 - 90, y + .5 - 80), b = std::hypot(x + .5 - 230, y + .5 - 80); if (a < 25 || b < 25) w.spawn(stone, x, y, false); }
+	  for (int y = 70; y < 90; ++y) for (int x = 150; x < 170; ++x) w.spawn(vapour, x, y, false);
+	  size_t n = w.getParticleCount(); run(w, t, 2400, "saddle");
+	  double speed = 0; size_t gas = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) if (w.particle(i).material == vapour) { speed += std::hypot(w.particle(i).velocityX, w.particle(i).velocityY); ++gas; }
+	  printf("saddle: %zu vapour, mean speed %.2f cells/s\n", gas, speed / gas);
+	  CHECK(w.getParticleCount() == n && speed / gas < 3, "gas between planets keeps moving"); }
+	{ // n-body is deterministic (the field is evaluated in parallel)
+	  World a(s.world, m), b(s.world, m); planet(a); planet(b);
+	  for (World *w : {&a, &b}) for (int x = 60; x < 200; ++x) w->spawn(sand, x, 20, false);
+	  for (int i = 0; i < 300; ++i) { a.step(1.f / 60, s); b.step(1.f / 60, s); }
+	  CHECK(hash(a) == hash(b), "n-body diverged with the same seed"); }
+}
 int main() {
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
@@ -252,6 +334,7 @@ int main() {
 	}
 	m2(m);
 	m3(m);
+	m4(m);
 	printf(fails ? "%d FAILURES\n" : "all ok\n", fails);
 	return fails != 0;
 }

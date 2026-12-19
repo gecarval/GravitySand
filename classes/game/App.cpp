@@ -22,9 +22,12 @@ App::App(raylib::Window &window)
 									[this] { _panel->toggle(); },
 									[this] { goToMainMenu(); },
 									[this] { _quit = true; }}),
-	  _scene(Scene::MainMenu), _pauseOpen(false), _pausedBeforeMenu(false),
+	  _menuAt(raylib::Vector2::Zero()), _rightPress(raylib::Vector2::Zero()),
+	  _rightClicking(false), _scene(Scene::MainMenu), _pauseOpen(false),
+	  _pausedBeforeMenu(false),
 	  _gpuCompute(gl::load(glfwGetProcAddress)), _quit(false) {
 	SetExitKey(KEY_NULL);
+	buildWorldMenu();
 	loadMaterials();
 	loadReactions();
 	_panel = std::make_unique<SettingsPanel>(
@@ -148,8 +151,53 @@ App &App::placePalette() {
 	return *this;
 }
 
+// Right click (not a drag, which pans) on the world: attractors.
+App &App::buildWorldMenu() {
+	_worldMenu.addItem("Place attractor here", [this] {
+		if (!_world) return;
+		_world->addAttractor(_menuAt.x, _menuAt.y,
+							 _settings.gravity.attractorMass);
+		_notes.push(Notifications::Level::Info,
+					TextFormat("Attractor placed (mass %.0f)",
+							   _settings.gravity.attractorMass));
+	});
+	_worldMenu.addItem("Remove attractor here", [this] {
+		if (_world && !_world->removeAttractorNear(_menuAt.x, _menuAt.y,
+												   _attractorPickRadius))
+			_notes.push(Notifications::Level::Warning,
+						"No attractor near the click");
+	});
+	_worldMenu.addItem("Remove all attractors", [this] {
+		if (_world) _world->clearAttractors();
+	});
+	return *this;
+}
+
+bool App::updateWorldMenu(bool mouseOverUI) {
+	const raylib::Vector2 mouse = GetMousePosition();
+	const bool			  overMenu = _worldMenu.update(mouse, _focus);
+	if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !mouseOverUI && !overMenu) {
+		_rightClicking = true;
+		_rightPress = mouse;
+	}
+	if (_rightClicking && IsMouseButtonReleased(MOUSE_BUTTON_RIGHT)) {
+		_rightClicking = false;
+		if (_rightPress.Distance(mouse) <= _clickMaxDrag) {
+			_menuAt = _camera.toWorld(mouse);
+			_worldMenu.open(mouse);
+		}
+	}
+	return overMenu;
+}
+
 App &App::startWorld() {
 	_focus.releaseAll();
+	_worldMenu.close();
+	if (_settings.world.getPreset() == Settings::Preset::Planet &&
+		!_settings.gravity.nbody)
+		_notes.push(Notifications::Level::Info,
+					"Planet preset: turn on N-body gravity (and off uniform) "
+					"in the Gravity tab to hold it together");
 	_world.reset();
 	_world = std::make_unique<World>(_settings.world, _materials,
 									 _reactions.get());
@@ -164,6 +212,7 @@ App &App::startWorld() {
 
 App &App::goToMainMenu() {
 	_focus.releaseAll();
+	_worldMenu.close();
 	_world.reset();
 	_scene = Scene::MainMenu;
 	_pauseOpen = false;
@@ -219,6 +268,8 @@ App &App::updateFrame() {
 	if (_pauseOpen)
 		mouseOverUI = _pauseMenu.update(_focus) || mouseOverUI;
 	else
+		mouseOverUI = updateWorldMenu(mouseOverUI) || mouseOverUI;
+	if (!_pauseOpen)
 		mouseOverUI =
 			placePalette()._palette->update(GetMousePosition(), _focus) ||
 			mouseOverUI;
@@ -241,11 +292,13 @@ App &App::drawFrame() {
 	if (_scene == Scene::Simulation && _world) {
 		_camera.begin();
 		_world->draw(_settings.render, _camera.getView(), _camera.getZoom());
+		_world->drawGravity(_settings, _camera.getView(), _camera.getZoom());
 		if (!_pauseOpen) _brush.drawPreview(_camera, _settings.brush);
 		_camera.end();
 		_hud.draw(Hud::Frame{*_world, _clock, _camera, _settings,
 							 _brush.getMaterial(), _gpuCompute});
 		if (!_pauseOpen) _palette->draw();
+		if (!_pauseOpen) _worldMenu.draw();
 		if (_pauseOpen) {
 			DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
 						  raylib::Color(0, 0, 0, 120));
