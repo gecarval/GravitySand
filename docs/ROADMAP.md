@@ -863,33 +863,52 @@ Where the instructions go (inclusive share of a tick):
   awake chunks.
 
 Tasks
-- [ ] Tooling: `make profile` runs the three scenes under callgrind and
-      prints the top functions; `make bench` gains the scenes at 60k, 175k
-      and 400k particles with a per-phase table. Optional: build
-      `tracy-capture` for timelines of the threaded phases.
-- [ ] Field: re-evaluate an awake chunk's blocks on the stagger unless its
-      block masses changed by more than a threshold; a body's shift moves
-      its cached field with it instead of waking every chunk.
-- [ ] Per-particle gravity: after field evaluation, store each block's
-      finished pull (strength, up vector, sector, height terms) so a
-      particle does one lookup and a blend; the chunk pointer comes from
-      the scan, not a hash; `chooseDown` compares against the sector's
-      vector instead of calling `atan2`.
-- [ ] Bodies: label inside a chunk with direct cell reads and only cross
-      to neighbour chunks at the edges; skip relabelling when no chunk
-      changed; keep `_members` from labelling instead of a full pass every
-      tick.
-- [ ] Heat: skip blocks whose neighbours are all within `_heatQuiet` of
-      them; find out why a vapour cloud at one temperature keeps heat
-      awake.
-- [ ] Gases: same-chunk fast paths in `wakeAround`, `resolve`, `place` and
-      `unplace`; let gas inside gas of the same density sleep after N
-      ticks without net movement (random walks that go nowhere).
+- [x] Tooling: `make scenes` runs the three scenes at four sizes (ms per
+      tick by phase, plus the worst tick, which shows labelling hitches);
+      `make profile` runs them under callgrind and prints the top
+      functions. Optional, still open: build `tracy-capture` for timelines
+      of the threaded phases.
+- [x] Field (part): awake chunks refresh every 3 ticks on a stagger (was
+      every tick); `aggregateMass` reads a per-material table and runs over
+      chunks in parallel; the tree walk uses `sqrt` instead of `hypotf`.
+- [ ] Field, rest: refresh only when block masses changed by more than a
+      threshold; move a body's cached field with it.
+- [x] Per-particle gravity (part): sectors and the hysteresis without
+      `atan2`; `sampleField` does one chunk lookup when its 4 blocks share a
+      chunk.
+- [ ] Per-particle gravity, rest: store each block's finished pull so a
+      particle skips `gravityFrom`; pass the chunk from the scan.
+- [x] Bodies (part): labelling is a parallel flood fill per chunk, then a
+      parallel border pass and a union-find (same body order as before);
+      `gatherBodies` sums 64 fixed slices in parallel.
+- [ ] Bodies, rest: the serial steps of labelling (old-body sums,
+      numbering, per-body loops, about 16 ms per labelling at 400k);
+      skip relabelling when nothing changed.
+- [x] Heat (part): exchange coefficients per material pair from a table.
+      A vapour cloud keeps heat awake legitimately: it spawns hot and
+      cools through the air at its edges, and gas chunks never sleep.
+- [ ] Heat, rest: skip chunks whose temperatures are all within
+      `_heatQuiet` of their neighbours' even while awake.
+- [x] Gases (part): `wakeAround` reads its 9 cells from one chunk away
+      from chunk borders; `edges()` returns at once inside the world.
+- [ ] Gases, rest: let gas that has settled into its band sleep; a cloud
+      falling onto a planet (the mixed scene) is real movement and needs
+      the force model of M12 to get much cheaper.
 - [ ] Block masses: update them on `place` / `unplace` instead of summing
       awake chunks every tick.
-- [ ] Each change keeps `make test` (thread determinism included),
-      `make gputest` and the momentum tests green, and records its before
-      and after numbers here.
+- [x] Each change so far keeps `make test` (thread determinism included),
+      `make gputest` (both shader paths) and the momentum tests green.
+      Auto now runs the GPU field on 619 of 900 ticks in the GPU world
+      test (was 900): staggered refresh leaves some ticks under the
+      2048-sample threshold, where the CPU is cheaper.
+
+Progress (400k particles, 4 threads, ms per tick; worst = slowest tick):
+
+| Scene | baseline | now | gravity | bodies | scan | heat | worst now |
+|---|---|---|---|---|---|---|---|
+| solids 396k | 64.2 | 31.5 | 15.9 → 9.2 | 30.8 → 8.2 | 13.8 → 10.9 | 3.6 → 3.1 | 76 (was 115) |
+| mixed 435k | 105.9 | 52.0 | 15.5 → 6.5 | 18.2 → 5.1 | 59.0 → 32.8 | 13.1 → 7.5 | 76 |
+| gas 464k | 28.9 | 19.4 | 7.1 → 3.6 | 2.9 → 2.1 | 6.3 → 5.0 | 12.5 → 8.6 | 34 |
 
 **Targets** (400k particles, 4 threads): solids ≤ 16 ms per tick, mixed
 ≤ 25 ms, gas ≤ 10 ms.
