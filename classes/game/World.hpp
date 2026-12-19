@@ -236,6 +236,8 @@ class World : public Object {
 	static constexpr int   _maxHeatSubsteps = 8;
 	static constexpr int   _heatTicks = 30;
 	static constexpr std::uint64_t _awakeHeatTicks = 4;
+	static constexpr std::uint64_t _sortTicks = 120;
+	static constexpr std::size_t   _sortMinParticles = 16384;
 	static constexpr float _heatQuiet = 0.01f;
 	static constexpr float _maxPairCoefficient = 0.25f;
 	static constexpr float _flashSeconds = 0.3f;
@@ -353,6 +355,7 @@ class World : public Object {
 	World			  &impact(std::size_t body, float dx, float dy);
 	void			   loseMomentum(const Particle &particle, float x, float y);
 	World			  &applyBodyLoss();
+	World			  &sortParticles();
 	World			  &dissolveBodies();
 	World			  &startOrbit(float g);
 	World			  &lift(std::int32_t x, std::int32_t y);

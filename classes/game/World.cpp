@@ -1042,6 +1042,43 @@ bool World::wasScanParallel() const noexcept {
 	return _scanParallel;
 }
 
+// Puts the particle array in chunk order, then cell order, so the passes
+// that go from cells to particles (scan, heat, labelling) read memory
+// nearly in sequence instead of jumping around a long-shuffled array.
+// Each chunk copies its own particles to its offset, in parallel; the
+// order is fixed, so threads don't change the result.
+World &World::sortParticles() {
+	PROFILE_ZONE("sortParticles");
+	const std::vector<Chunk *> chunks = sortedChunks();
+	std::vector<std::size_t>   offset(chunks.size() + 1, 0);
+	for (std::size_t c = 0; c < chunks.size(); ++c)
+		offset[c + 1] = offset[c] + static_cast<std::size_t>(chunks[c]->count.load());
+	if (offset.back() != _particles.size()) return *this; // counts out of step
+	std::vector<Particle> sorted(_particles.size());
+	std::vector<std::size_t> tracked(chunks.size(), npos);
+	const long				 jobs = static_cast<long>(chunks.size());
+#pragma omp parallel for schedule(dynamic, 1) if (jobs > 1)
+	for (long c = 0; c < jobs; ++c) {
+		Chunk	   *chunk = chunks[static_cast<std::size_t>(c)];
+		std::size_t next = offset[static_cast<std::size_t>(c)];
+		for (std::int32_t &cell : chunk->cells) {
+			if (cell < 0) continue;
+			const std::size_t index = static_cast<std::size_t>(cell);
+			if (index == _tracked) tracked[static_cast<std::size_t>(c)] = next;
+			sorted[next] = _particles[index];
+			cell = static_cast<std::int32_t>(next++);
+		}
+	}
+	_particles.swap(sorted);
+	if (_tracked != npos) {
+		_tracked = npos;
+		for (const std::size_t at : tracked)
+			if (at != npos) _tracked = at;
+	}
+	++_layout;
+	return *this;
+}
+
 World &World::step(float dt, const Settings &settings) {
 	_parity ^= 1;
 	_stepped = 0;
@@ -1056,6 +1093,8 @@ World &World::step(float dt, const Settings &settings) {
 	};
 	const Clock::time_point start = Clock::now();
 	Clock::time_point		phase = start;
+	if (_tick % _sortTicks == 0 && _particles.size() >= _sortMinParticles)
+		sortParticles();
 	const StepContext		context = contextFor(dt, settings);
 	_timings.gravity = since(phase);
 	phase = Clock::now();
