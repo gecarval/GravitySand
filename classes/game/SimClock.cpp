@@ -27,14 +27,25 @@ SimClock &SimClock::advance(double frameTime, const Settings::Time &time,
 	}
 	_pendingSteps = 0;
 
+	// Catching up must not cost more than one tick's worth of real time,
+	// or a world slower than real time spirals: each long frame owes more
+	// ticks, up to maxSteps per frame (8 slow ticks: a few fps). Past the
+	// budget the rest is dropped and the world runs in slow motion at a
+	// steady frame rate. At least one tick always runs.
 	const double start = GetTime();
-	for (int i = 0; i < steps; ++i) {
+	int			 done = 0;
+	for (; done < steps; ++done) {
+		if (done > 0 && !_paused && GetTime() - start >= dt) {
+			_behind = true;
+			_accumulator = 0.0;
+			break;
+		}
 		step(static_cast<float>(dt));
 		++_tick;
 	}
 	const double elapsed = (GetTime() - start) * 1000.0;
 	_simMs += (elapsed - _simMs) * _smoothing;
-	_lastSteps = steps;
+	_lastSteps = done;
 	return *this;
 }
 
