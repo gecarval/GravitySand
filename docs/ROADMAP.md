@@ -1007,7 +1007,12 @@ Scenarios (setup → what is measured, at the listed times)
       for 10 s. At 2, 5, 10 s: the stream's reach at mid-height (mean x of
       water in rows 62..66 past the ledge's end, minus that end) and how
       much water got out. Spawning at the ledge's left end instead, the
-      first cells never move and block the source (being looked into).
+      source stays blocked: surface water moves only toward a drop its row
+      scan finds, and the scan stops at the first water cell
+      (`Liquid::flowSideways`), so a ledge carries water single file, about
+      one cell per (distance / fluidity + 1) ticks; cells boxed in at the
+      wall fall asleep. M11 should replace this; a quick fix (scanning past
+      liquid cells) would make level pools jitter and scans longer.
 - [x] **Drop in mid-air**: a water disk of radius 10 at the top of a
       64×160 world. At 0.25, 0.5, 1 s: the number of 8-connected water
       clusters, the largest cluster's share of the water, and the disk's
