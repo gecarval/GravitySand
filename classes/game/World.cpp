@@ -412,7 +412,15 @@ bool World::travel(std::size_t index, const StepContext &context,
 		if (std::abs(particle.velocityX) < _restSpeed) particle.velocityX = 0.0f;
 		if (std::abs(particle.velocityY) < _restSpeed) particle.velocityY = 0.0f;
 	}
-	if (particle.velocityX != 0.0f || particle.velocityY != 0.0f) {
+	// Under neighbour forces a particle in a settled pool keeps a small
+	// speed from forces that never quite balance on the grid; below
+	// _forceWakeSpeed it may still fall asleep (changing cell, or a
+	// neighbour moving, wakes it as usual).
+	const bool forced = context.forceX != 0.0f || context.forceY != 0.0f;
+	if ((particle.velocityX != 0.0f || particle.velocityY != 0.0f) &&
+		(!forced || particle.velocityX * particle.velocityX +
+							particle.velocityY * particle.velocityY >=
+						_forceWakeSpeed * _forceWakeSpeed)) {
 		findChunk(particle.x >> _shift, particle.y >> _shift)->active = true;
 		particle.still = 0;
 	}

@@ -1,7 +1,7 @@
 // M9 baseline scenarios: how gases and liquids behave under the current
 // rules, as numbers to compare M10-M12 against. Only invariants are
 // checked (no particle lost or doubled); the numbers are recorded.
-//   ./scenarios [model] [name]   model: rules (forces from M10)
+//   ./scenarios [model] [name]   model: rules or forces (M10)
 // Prints "<scenario> t=<s> <metric>=<value> ..." per sample.
 #include "World.hpp"
 #include "json.hpp"
@@ -18,7 +18,8 @@
 
 namespace {
 
-int fails = 0;
+int		  fails = 0;
+std::size_t fluidModel = 0; // Settings::Fluids::model for every scenario
 
 struct Scene {
 	World	   &world;
@@ -83,6 +84,7 @@ Settings &quiet(Settings &s, int width, int height) {
 	s.world.preset = 0;
 	s.thermal.enabled = false;
 	s.thermal.reactions = false;
+	s.fluids.model = fluidModel;
 	return s;
 }
 
@@ -418,8 +420,12 @@ void lavaWater(const MaterialRegistry &m, const ReactionTable &reactions) {
 int main(int argc, char **argv) {
 	const char *model = argc > 1 ? argv[1] : "rules";
 	const char *only = argc > 2 ? argv[2] : nullptr;
-	if (std::strcmp(model, "rules") != 0) {
-		std::printf("model \"%s\" doesn't exist yet (only \"rules\")\n", model);
+	if (std::strcmp(model, "rules") == 0)
+		fluidModel = 0;
+	else if (std::strcmp(model, "forces") == 0)
+		fluidModel = 1;
+	else {
+		std::printf("unknown model \"%s\" (rules or forces)\n", model);
 		return 1;
 	}
 	std::printf("model=%s\n", model);

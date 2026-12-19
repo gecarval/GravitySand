@@ -247,6 +247,7 @@ class World : public Object {
 	static constexpr int   _wakeTicks = 3;
 	static constexpr int   _freeAfterTicks = 600;
 	static constexpr float _restSpeed = 0.01f;
+	static constexpr float _forceWakeSpeed = 0.5f;
 	static constexpr float _edge = 0.9999f;
 	static constexpr float _infiniteStartWidth = 640.0f;
 	static constexpr float _infiniteStartHeight = 360.0f;

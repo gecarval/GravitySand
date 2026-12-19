@@ -170,6 +170,7 @@ profile:
 # `make scenarios`, or `./scenarios rules <name>` for one.
 scenarios:
 	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) ./tests/scenarios.cpp $(filter-out ./tests/sim_test.cpp,$(TEST_SRC)) -o scenarios $(LIBS)
-	./scenarios
+	./scenarios rules
+	./scenarios forces
 
 .PHONY: scenarios

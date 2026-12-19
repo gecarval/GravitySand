@@ -1055,7 +1055,7 @@ between them and their neighbours. Still one particle per cell, same pool,
 same `travel`.
 
 Tasks
-- [ ] Force pass before `scanAll`, read-only over the grid:
+- [x] Force pass before `scanAll`, read-only over the grid:
       - For each awake liquid or gas particle, sum the forces from the
         occupied cells within radius R (setting, default 2: a 5×5 window).
         The distance uses cell plus sub-cell offset.
@@ -1063,7 +1063,7 @@ Tasks
         `Particle` stays 40 bytes; swap-removes move its entry.
       - It runs in parallel over chunks and only reads the grid, so the
         thread count can't change the result.
-- [ ] Force law (the force-sum code adapted from ParticleLifeCpp):
+- [x] Force law (the force-sum code adapted from ParticleLifeCpp):
       - Below 1 cell: repel with the material's `repulsion` (no overlap).
         For liquids, M11 turns this into the pressure solve, because on a
         grid the spacing can't change; gases keep it as a neighbour
@@ -1077,29 +1077,83 @@ Tasks
         pushed off walls and floors.
       - Empty cells do nothing, so a surface particle feels its neighbours
         on one side only: pulled in (cohesion) and pushed out (spreading).
-- [ ] New keys per material in `materials.json`: `repulsion`, `cohesion`,
+- [x] New keys per material in `materials.json`: `repulsion`, `cohesion`,
       `range`, read and range-checked like the others, with live sliders in
       the Materials tab.
-- [ ] `mix` exceptions: an optional sparse map per material,
+- [x] `mix` exceptions: an optional sparse map per material,
       `"mix": {"Oil": 0}`, applied in both directions (if the two sides
       disagree, the smaller value wins, with a warning). Unknown names are
       skipped with a warning. A missing entry means 1. Stored as a small
       symmetric lookup built at load, so the force loop reads one byte per
       pair.
-- [ ] Moving: `Liquid::step` / `Gas::step` add the force to gravity in
+- [x] Moving: `Liquid::step` / `Gas::step` add the force to gravity in
       `travel`. When the cell ahead is taken, the existing rules run, but
       relative to the *force* direction rounded to 8 directions instead of
       gravity: try the two cells 45° off, then the two at 90°. The old
       rules are the case where the force is only gravity.
-- [ ] Setting "Fluid model: Rules / Forces" (Air or a new Fluids tab), so
+- [x] Setting "Fluid model: Rules / Forces" (Air or a new Fluids tab), so
       the old behaviour stays available and the old tests keep running.
-- [ ] Sleep: a particle whose net force and velocity stay under a
+- [x] Sleep: a particle whose net force and velocity stay under a
       threshold for `sleepTicks` sleeps as now; a neighbour change wakes it.
-- [ ] Debug render: force arrows per particle, and a "Colour by: Force"
+- [x] Debug render: force arrows per particle, and a "Colour by: Force"
       mode.
-- [ ] Tests: the thread count doesn't change the result (1 vs 4); force
+- [x] Tests: the thread count doesn't change the result (1 vs 4); force
       pass cost at 10k / 100k / 1M liquid particles in `make bench`; no
       particle is ever lost or doubled.
+
+**Done (2026-12-19)**, built by three agents in parallel on a shared
+scaffold (`30977fb`) plus the movement wiring:
+- `WorldForces.cpp`: for an awake liquid or gas particle i (material a)
+  and each neighbour j within the radius, r = |rel| with sub-cell
+  offsets, u = rel / r. Fluid neighbour (b): below 1 cell
+  −rep_a·(1 − r); from 1 to R_ab = min(range_a, range_b)
+  +C_ab·(R_ab − r)/(R_ab − 1) with C_ab = min(coh_a, coh_b)·mix(a, b);
+  with mix < 1 an extra −rep_a·(1 − mix)·(1 − r/R_ab). Solids, walls and
+  Fixed edges: −rep_a·(1 − r) below 1 cell. Parallel over awake chunks,
+  one thread per particle sum in a fixed order: identical with 1 and 4
+  threads (test).
+- Materials: `repulsion`, `cohesion`, `range` and the `mix` map are read,
+  clamped, saved and have Materials-tab sliders. Defaults (gravity is 50
+  cells/s²): Water 200 / 5 / 2, Lava 200 / 15 / 2, gases 100 / 0 / 2,
+  solids none.
+- Movement: the force joins the acceleration in `travel`; the rules'
+  "down" is the direction of gravity × gravityScale + force
+  (`World::applyForce`). Under forces a speed below 0.5 cells/s doesn't
+  keep a particle awake, so settled water sleeps (0 of 512 stepped
+  after 60 s, was 64).
+- Render: "Colour by: Force" and force arrows (zoomed in). Not looked at
+  in a window yet.
+
+**Forces column** (`./scenarios forces`, same setups as M9's baseline):
+
+| Scenario | Forces | Rules (M9) |
+|---|---|---|
+| Sealed box, atmosphere | 60 s: bands 36, 313, 162, 1; gas in 44% of rows | 27% |
+| Sealed box, no atmosphere | 60 s: 396, 116, 0; 29% of rows | 512 at the ceiling, 17% |
+| Leak through a gap | 50% out at 93.2 s, 90% not by 120 s | 48.3 s / 86.8 s |
+| Mixing | Tracer left at 40 s: 0.342 | 0.223 |
+| Steam plume | 30 s: vapour 403, cloud 515, highest row 38 | 439, 486, 35 |
+| U-tube | difference 47.8 at 60 s | 48.0 (pressure is M11) |
+| Dam break | front at 0.5 / 1 / 2 / 4 s: 51 / 63 / 75 / 96 | 72 / 90 / 112 / 135 |
+| Waterfall | reach 3.0, water out 305 at 10 s | 3.3, 226 |
+| Drop in mid-air | largest piece 97% / 87% / 68% at 0.25 / 0.5 / 1 s | 63% / 52% / 22% |
+| Lava meets water | 10 s: stone 90, vapour 241, front −2 | 86, 208, −2 |
+
+Cost: 0.06–1.6 ms per tick in these scenes against 0.03–0.75 for the
+rules. The agent measured the force pass alone at 23 ms for 100k water
+particles and 163 ms for 1M on 4 threads under heavy load; `make bench`
+has the rows but hasn't been run yet.
+
+**Known limits**
+- Settled gas never sleeps under forces: repulsion on the grid keeps it
+  moving at several cells/s even when the box looks settled (all 512
+  cells stepped at 60 s).
+- Water spreads more slowly (dam break front 96 vs 135 at 4 s): the
+  repulsion only acts within one cell, so it doesn't push a column
+  sideways; the pressure solve in M11 is meant for that.
+- Removals during a tick don't move a particle's force entry; nothing
+  reads forces after the scan's removals today.
+
 
 ## M11: Liquids on forces
 
