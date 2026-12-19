@@ -33,6 +33,13 @@ class Hud : public Object {
 	static constexpr int   _fontSize = 14;
 	static constexpr float _margin = 10.0f;
 	static constexpr float _lineGap = 4.0f;
+	static constexpr int   _widthStep = 40;
+	static constexpr float _shrinkAfter = 3.0f;
+
+	// The overlay's width only changes in steps, grows at once and shrinks
+	// after a while, so numbers changing every frame don't resize it.
+	mutable int	  _overlayWidth = 0;
+	mutable float _overlayShrink = 0.0f;
 
 	std::string pointerText(const Frame &frame) const;
 	std::string particleText(const Frame &frame, std::int64_t cellX,

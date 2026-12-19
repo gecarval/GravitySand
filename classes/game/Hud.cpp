@@ -297,9 +297,18 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 	};
 	const std::vector<std::string> compute = computeLines(frame);
 	lines.insert(lines.end() - 2, compute.begin(), compute.end());
-	int width = 0;
+	int measured = 0;
 	for (const std::string &line : lines)
-		width = std::max(width, MeasureText(line.c_str(), _fontSize));
+		measured = std::max(measured, MeasureText(line.c_str(), _fontSize));
+	const int wanted = (measured + _widthStep - 1) / _widthStep * _widthStep;
+	if (wanted >= _overlayWidth) {
+		_overlayWidth = wanted;
+		_overlayShrink = 0.0f;
+	} else if ((_overlayShrink += GetFrameTime()) > _shrinkAfter) {
+		_overlayWidth = wanted;
+		_overlayShrink = 0.0f;
+	}
+	const int	width = _overlayWidth;
 	const float lineHeight = _fontSize + _lineGap;
 	const raylib::Rectangle box(GetScreenWidth() - width - 3 * _margin, _margin,
 								width + 2 * _margin,
