@@ -216,6 +216,10 @@ class World : public Object {
 	// Momentum each body's grains lost this tick, x then y per
 	// body, in fixed point so the sum doesn't depend on the thread count.
 	std::vector<std::int64_t>							_bodyLoss;
+	// Bumped whenever particle indices or materials change (removal,
+	// conversion, raw insert): body member lists must be gathered again.
+	std::uint64_t										_layout = 0;
+	std::uint64_t										_gatheredLayout = ~0ull;
 	bool												_bodiesLabelled;
 	std::uint64_t										_labelTick;
 	std::size_t											_bodyMinCells;

@@ -452,6 +452,7 @@ World &World::flash(std::int32_t x, std::int32_t y) {
 World &World::convert(std::size_t index, std::size_t material, float heat) {
 	Particle &particle = _particles[index];
 	particle.material = static_cast<std::uint16_t>(material);
+	++_layout;
 	particle.life = _materials.at(material).spawnLife(_random);
 	particle.temperature =
 		std::clamp(particle.temperature + heat, absoluteZero, maxTemperature);

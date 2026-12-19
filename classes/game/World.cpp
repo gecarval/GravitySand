@@ -426,6 +426,7 @@ World &World::remove(std::size_t index) {
 		return *this;
 	}
 	unplace(_particles[index]);
+	++_layout;
 	const std::size_t last = _particles.size() - 1;
 	if (_tracked == index)
 		_tracked = npos;
@@ -950,6 +951,7 @@ World &World::takeSnapshots() {
 // Removals deferred during a pass, highest index first: every slot above
 // the one being filled is already gone, so the particle moved down is alive.
 World &World::eraseDead(std::vector<std::size_t> &dead) {
+	if (!dead.empty()) ++_layout;
 	std::sort(dead.begin(), dead.end(), std::greater<>());
 	dead.erase(std::unique(dead.begin(), dead.end()), dead.end());
 	for (std::size_t index : dead) {

@@ -99,7 +99,13 @@ World &World::updateBodies(const StepContext &context,
 	const std::uint64_t interval =
 		static_cast<std::uint64_t>(std::max(1.0f, gravity.bodyInterval));
 	if (!_bodiesLabelled || _tick - _labelTick >= interval) labelBodies();
-	gatherBodies();
+	// Member lists only change with labelling or a change of particle
+	// indices or materials; otherwise last tick's still hold (radii and
+	// measured centres lag by at most a labelling interval).
+	if (_labelTick == _tick || _gatheredLayout != _layout) {
+		gatherBodies();
+		_gatheredLayout = _layout;
+	}
 	_bodyLoss.assign(2 * _bodies.size(), 0);
 	if (_pendingOrbit) startOrbit(gravity.strength);
 	pullBodies(gravity);
