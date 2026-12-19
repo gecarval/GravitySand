@@ -403,8 +403,17 @@ std::vector<Chunk *> World::heatChunks() {
 			mark(chunk);
 			continue;
 		}
-		if (chunk->count == 0 || (chunk->heat <= 0 && chunk->awake <= 0))
-			continue;
+		if (chunk->count == 0) continue;
+		// Heat that is changing runs every tick. An awake chunk with no
+		// heat activity (moving sand, a gas cloud at one temperature) is
+		// checked every few ticks, a share of them per tick; a check that
+		// finds temperatures changing turns its heat on.
+		const std::uint64_t stagger =
+			static_cast<std::uint64_t>(static_cast<std::uint32_t>(
+				chunk->chunkX * 73856093 ^ chunk->chunkY * 19349663));
+		const bool check =
+			chunk->awake > 0 && (_tick + stagger) % _awakeHeatTicks == 0;
+		if (chunk->heat <= 0 && !check) continue;
 		for (int dy = -1; dy <= 1; ++dy)
 			for (int dx = -1; dx <= 1; ++dx)
 				mark(findChunk(chunk->chunkX + dx, chunk->chunkY + dy));

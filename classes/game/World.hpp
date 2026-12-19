@@ -235,6 +235,7 @@ class World : public Object {
 	static constexpr float _groundPercentile = 0.99f;
 	static constexpr int   _maxHeatSubsteps = 8;
 	static constexpr int   _heatTicks = 30;
+	static constexpr std::uint64_t _awakeHeatTicks = 4;
 	static constexpr float _heatQuiet = 0.01f;
 	static constexpr float _maxPairCoefficient = 0.25f;
 	static constexpr float _flashSeconds = 0.3f;
