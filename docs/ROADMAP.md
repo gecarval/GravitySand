@@ -589,6 +589,467 @@ hourglass holds its sand.
 
 ---
 
+# Part 2: moving bodies, gases and liquids
+
+M7 gives every simulation its own Auto / CPU / GPU switch. M8 fixes n-body
+worlds, where bodies never pull together. M9 measures how gases and liquids
+behave now. M10–M12 give liquid and gas particles short-range forces from
+their neighbours on the grid (repulsion up close, a weak attraction), with
+pressure for liquids. M13 moves those passes to the GPU, and M14 adds the
+UI, files and docs.
+
+### Approach: neighbour forces on the grid particles
+
+There is one pool of particles and the grid stays the authority (one
+particle per cell). What changes is how a liquid or gas particle decides to
+move. Today it follows fixed rules (down, diagonal, sideways). Instead, its
+velocity comes from the forces of its neighbours within a few cells:
+a repulsion up close and a weak attraction a little further out. Both are
+plain per-material properties (`repulsion`, `cohesion`, `range` in
+`materials.json`), plus a small optional table for pairs that don't follow
+the default, such as oil and water not mixing. The existing
+`travel` moves it along that velocity cell by cell and collides it with
+whatever is in the way. That gives:
+
+- The close-range repulsion pushes particles out of crowded spots, like
+  molecules that are too close. Liquid then behaves as if it can't be
+  squeezed: a deep column pushes sideways and up, pools level and U-tubes
+  balance. That is the pressure.
+- A weak attraction past the core keeps neighbours moving together. That is
+  the viscosity and cohesion (streams stay together, drops hold, a surface
+  forms). Water: short range and weak. Lava: longer and stronger.
+- Gas: repulsion only, plus a random kick that grows with temperature. Gas
+  fills its container, leaks out of gaps, mixes, and hot gas expands.
+- Between two different materials the default attraction is the weaker of
+  their two `cohesion` values. A `mix` table lists only the exceptions: a
+  value from 0 (don't mix: no attraction, a little extra repulsion where
+  they meet, no gas swaps) to 1 (mix freely). Oil and water get 0, so they
+  separate into layers instead of blending at the boundary. Which one ends
+  up on top is still decided by the density swap.
+
+Noita (GDC 2019, "Exploring the Tech and Design of Noita") keeps its
+liquids on the grid and gives thrown pixels a velocity until they land.
+GravitySand doesn't need that extra step: every particle here already has a
+float velocity and a sub-cell offset, so a splash or a jet is just a
+particle with speed. The forces give the liquid a behaviour Noita's rules
+don't have.
+
+**What ParticleLifeCpp gives: the way the computation is organised.**
+Particle Life is fast because nothing reaches far: a particle only feels
+the ones within a short range. So it never compares every pair. On the CPU
+it puts particles into hashed cells and each particle reads only the few
+cells around it. On the GPU the same short-range kernel runs as a compute
+shader, one thread per particle. Liquids and gases here are built the same
+way:
+- Every liquid and gas pass reads only a small window around a cell: the
+  forces (cohesion, viscosity, gas repulsion), and each relaxation step of
+  the pressure, which reads 4 neighbours. Pressure reaches far by being
+  passed from neighbour to neighbour over iterations and ticks, not by
+  long-range reads.
+- CPU: the world's chunks are already a hash map from chunk coordinate to
+  a cell array, so the neighbour lookup is the hashed cells themselves (no
+  separate `SpatialGrid`). Chunks run in parallel, and the result doesn't
+  depend on the thread count.
+- GPU: the same kernels as compute shaders. The awake chunks are packed
+  with a one-cell border (as `GpuHeat` does), plus a table from chunk
+  coordinate to slot, so a thread finds its neighbour chunk without the CPU.
+- Code reused from ParticleLifeCpp: the neighbour-sum loop (distance
+  clamps, SoA + `omp simd`) and the GPU scaffolding (`GpuSimulation` /
+  `GpuShaders`: buffers, dispatch, CPU fallback). Its attraction-table
+  logic (`AttractionMatrix`, `AttractionPattern`) is not used: the `mix`
+  table only holds a few exceptions to the default rule and doesn't drive
+  the motion.
+
+### What is wrong today (read from the code)
+
+N-body bodies don't attract each other:
+1. `World::travel` sets any velocity component below `_restSpeed`
+   (0.01 cells/s) to zero every tick (`World.cpp:372`). A distant pull
+   under ~0.6 cells/s² (0.01 × 60 ticks/s) adds less than that per tick, so
+   the velocity never builds up.
+2. A settled particle sleeps (`still >= sleepTicks` is skipped by the scan,
+   `World.cpp:823`), and so does its chunk. The slow change in the far pull
+   never wakes either.
+3. Rigid solids (Stone, Glass, Ice) return before gravity
+   (`Solid::step`), so a stone planet can never move.
+4. Even if every grain were awake, the CA can't move a body as one piece.
+   Each grain's pull is dominated by its own body's gravity, and the far
+   pull is a small bias on top. Grains on the trailing side are blocked by
+   the grains in front of them, so at best the body creeps and smears.
+5. `despawnFar` (Infinite worlds) deletes particles far from the overall
+   centre of mass, so a body far from the rest can be deleted.
+
+Gases:
+- Their motion is fixed rules: a spring toward the band, then slide or
+  spread when blocked, with an occasional sideways `drift`. Plumes rise in
+  straight columns and gas forms flat sheets.
+- A sealed box ends up packed against the ceiling (the M2 test expects
+  that). A real gas fills the box, thinning with height.
+- Two gases of equal density never swap, so they never mix. Temperature has
+  no effect: hot gas doesn't rise faster or expand.
+
+Liquids:
+- No momentum: sideways spreading uses `tryMove`, not velocity. Waterfalls
+  drop straight down, nothing splashes, and a jet doesn't arc.
+- No pressure: liquid only moves into free cells on its own row, so a
+  U-tube doesn't level its two arms (M9 measures it).
+- Viscosity is `fluidity` and `friction` together. Nothing holds liquid
+  together, so a drop in the air is a single cell.
+
+## M7: A compute switch per simulation
+
+Goal: every simulation has its own Auto / CPU / GPU choice, its own status
+and its own compare mode, instead of one shared switch.
+
+Today one setting, `debug.compute` ("Compute (gravity field)" in the Debug
+tab), drives the gravity field walk, the GPU tree build and heat together.
+
+| Simulation          | CPU | GPU today                  | GPU planned |
+|---------------------|-----|----------------------------|-------------|
+| Gravity field walk  | yes | yes (`GpuGravity`)         | —           |
+| Gravity tree build  | yes | yes (`GpuTree`, LBVH)      | —           |
+| Heat                | yes | yes (`GpuHeat`)            | —           |
+| Liquids (forces + pressure) | M11 | no             | M13         |
+| Gases (forces)      | M12 | no                         | M13         |
+| Falling-sand scan   | yes | no                         | maybe later (M5 note) |
+| Reactions           | yes | no                         | no          |
+| Body motion (M8)    | M8  | no                         | no          |
+
+Tasks
+- [ ] A "Compute" tab (moved out of Debug) with one Auto / CPU / GPU choice
+      per row of the table, and one "compare CPU and GPU" toggle per
+      simulation that has both.
+- [ ] A simulation without a GPU path shows "CPU (no GPU path yet)". If
+      GPU is picked anyway it falls back to the CPU with the reason, as the
+      gravity field does now.
+- [ ] Auto has its own threshold per simulation, taken from `make bench`
+      (the field from 2048 samples as now; heat stays on the CPU, since GPU
+      heat was slower at every size; liquids and gases set theirs in M13).
+- [ ] `World` reads every mode in `contextFor()` each tick (the existing
+      rule), one field per simulation in `ComputeStatus`: path, reason,
+      size, ms, compare difference. The overlay shows one line per
+      simulation.
+- [ ] Settings: `compute.gravityField`, `compute.gravityTree`,
+      `compute.heat`, `compute.liquids`, `compute.gases`, `compute.scan`,
+      ... The old `debug.compute` value is read once into all of them when
+      it is present. These are viewer settings: not stored in world files.
+- [ ] Tests: each switch changes only its own simulation; the CPU result of
+      a simulation doesn't depend on another simulation's switch; `make
+      gputest` covers CPU vs GPU per simulation; the old key migrates.
+
+## M8: N-body bodies attract each other
+
+Goal: two separate lumps of matter in an n-body world fall toward each
+other, collide and merge, or orbit. The CA rules inside each body keep
+working.
+
+**Approach: body motion on top of the CA.** Each connected lump of solids
+and liquids is a *body* with a centre of mass, a mass and a velocity that
+persists between ticks. A body's velocity comes only from the *other*
+bodies and the attractors. When its sub-cell displacement adds up to a whole
+cell, the whole body shifts one cell. That is a change of frame, so grains
+asleep inside the body stay asleep. The far pull is taken *off* each grain,
+so the CA only sees the body's own gravity and keeps working as it does
+now.
+
+Tasks
+- [ ] Regression tests first (fail today):
+      - Two sand disks in an empty n-body world close their gap within 10%
+        of the analytic free-fall time `π/2 · √(d³ / (2G(M₁+M₂)))`.
+      - Total momentum Σ m·v stays near zero throughout.
+      - A single body alone doesn't drift: its centre moves less than half a
+        cell in 2000 ticks.
+      - A stone planet (rigid) and a sand moon pull together.
+      - A moon given a sideways velocity stays bound, and its angular
+        momentum holds within a few %.
+- [ ] Body labelling at block resolution (4×4, reusing the block masses):
+      union-find over occupied blocks, merging only within a chunk and
+      across chunk seams. Rerun every N ticks (setting) or when a chunk
+      changes a lot. Match new labels to old bodies by the largest shared
+      mass, so velocities carry over; bodies that merge add their momenta,
+      bodies that split each keep the parent's velocity.
+- [ ] Pull between bodies: a direct sum over the bodies' centres of mass
+      (O(B²), B is small), plus the attractors. Two bodies closer than
+      their radii use the block field instead. Don't use the mean of the
+      Barnes–Hut field over a body: the tree's 1–5% error on the body's own
+      gravity would be bigger than the far pull and push the body by itself.
+- [ ] Per-grain field: subtract the body's acceleration (`applyGravity`
+      reads it from the body), so the CA only sees the body's own gravity.
+- [ ] Translation: semi-implicit Euler on the body's velocity, with a
+      sub-cell accumulator. On a whole cell, lift the body's particles and
+      write them back shifted, walking from the leading edge. Keep `still`,
+      move the `_tracked` index, and mark the chunks dirty. Grains off the
+      edge of a Fixed world follow the edge rule.
+- [ ] Contact: when a shifted cell is taken by another body, the collision
+      is inelastic (the bodies merge, momentum is kept). The grains on the
+      contact face get the relative velocity as their own velocity and wake
+      up, so the impact crumbles and splashes through the normal rules.
+- [ ] Loose grains (orbiting dust): apply `_restSpeed` only to a grain that
+      is resting on something along its gravity, so a free grain builds up
+      speed from a weak pull.
+- [ ] Rigid solids join bodies like everything else (they move with their
+      body but never on their own).
+- [ ] `despawnFar`: measure from the nearest body's centre, not the global
+      centre of mass.
+- [ ] Determinism: labelling and translation in sorted chunk order; the
+      1 vs 4 threads test covers a two-body world.
+- [ ] UI: "Body motion" toggle and relabel interval in the Gravity tab; a
+      body overlay (centres, velocity arrows, label colours); body count and
+      body ms in the overlay; the inspector shows the particle's body; a
+      "Binary" preset (two planets, optional orbital velocity).
+
+## M9: Baseline scenarios
+
+Goal: numbers for how gases and liquids behave now, so M10–M12 can show what
+changed.
+
+Tasks
+- [ ] Headless scenario tests that print numbers, recorded here:
+      - Gas in a sealed box: fill fraction and density by height.
+      - Gas leaking through a 1-cell gap: time to empty.
+      - Two gases of equal density: mixing over time.
+      - Steam plume shape over boiling water.
+      - U-tube: difference between the two arms over time.
+      - Dam break: front speed.
+      - Waterfall off a ledge: horizontal reach.
+      - A water drop in mid-air: does it hold together?
+      - Lava against water: spread speed.
+- [ ] The same tests run again after each milestone, with a toggle between
+      the old rules and the forces (M10), so both stay comparable.
+
+## M10: Neighbour forces on the grid (core)
+
+Goal: liquid and gas particles get their velocity from short-range forces
+between them and their neighbours. Still one particle per cell, same pool,
+same `travel`.
+
+Tasks
+- [ ] Force pass before `scanAll`, read-only over the grid:
+      - For each awake liquid or gas particle, sum the forces from the
+        occupied cells within radius R (setting, default 2: a 5×5 window).
+        The distance uses cell plus sub-cell offset.
+      - The result goes into a side array indexed like the pool, so
+        `Particle` stays 40 bytes; swap-removes move its entry.
+      - It runs in parallel over chunks and only reads the grid, so the
+        thread count can't change the result.
+- [ ] Force law (the force-sum code adapted from ParticleLifeCpp):
+      - Below 1 cell: repel with the material's `repulsion` (no overlap).
+        For liquids, M11 turns this into the pressure solve, because on a
+        grid the spacing can't change; gases keep it as a neighbour
+        force.
+      - From 1 cell to `range`: a weak attraction of strength `cohesion`,
+        falling off with distance. Between two different materials, the
+        smaller of the two `cohesion` values × their `mix` value (default 1).
+        A pair with `mix` below 1 gets extra repulsion where they meet,
+        scaled by (1 − mix). Gases have `cohesion` 0 unless set.
+      - Solid cells, walls and Fixed-world edges only repel, so liquid is
+        pushed off walls and floors.
+      - Empty cells do nothing, so a surface particle feels its neighbours
+        on one side only: pulled in (cohesion) and pushed out (spreading).
+- [ ] New keys per material in `materials.json`: `repulsion`, `cohesion`,
+      `range`, read and range-checked like the others, with live sliders in
+      the Materials tab.
+- [ ] `mix` exceptions: an optional sparse map per material,
+      `"mix": {"Oil": 0}`, applied in both directions (if the two sides
+      disagree, the smaller value wins, with a warning). Unknown names are
+      skipped with a warning. A missing entry means 1. Stored as a small
+      symmetric lookup built at load, so the force loop reads one byte per
+      pair.
+- [ ] Moving: `Liquid::step` / `Gas::step` add the force to gravity in
+      `travel`. When the cell ahead is taken, the existing rules run, but
+      relative to the *force* direction rounded to 8 directions instead of
+      gravity: try the two cells 45° off, then the two at 90°. The old
+      rules are the case where the force is only gravity.
+- [ ] Setting "Fluid model: Rules / Forces" (Air or a new Fluids tab), so
+      the old behaviour stays available and the old tests keep running.
+- [ ] Sleep: a particle whose net force and velocity stay under a
+      threshold for `sleepTicks` sleeps as now; a neighbour change wakes it.
+- [ ] Debug render: force arrows per particle, and a "Colour by: Force"
+      mode.
+- [ ] Tests: the thread count doesn't change the result (1 vs 4); force
+      pass cost at 10k / 100k / 1M liquid particles in `make bench`; no
+      particle is ever lost or doubled.
+
+## M11: Liquids on forces
+
+Goal: water that can't be squeezed,
+holds together, flows with viscosity, splashes, and levels.
+
+**Pressure is the repulsion, on a grid.** The principle is the one from
+M10: particles that get too close push each other apart, so liquid takes up
+the same space however hard it is pushed. Off a grid (ParticleLifeCpp) that
+works by itself: particles at the bottom of a pile get squeezed closer and
+repel harder, so depth makes pressure. On the grid every cell holds one
+particle at spacing 1, so the push can't grow with distance. A particle deep
+in a pool would feel the same push as one at the top, and nothing would
+carry the weight of the water above. So for liquids the repulsion is
+computed as what it does: the pressure that stops any cell from being
+crowded. That is incompressibility, the same rule grid fluid solvers use.
+
+Each tick, for the liquid cells:
+1. Each liquid particle has a velocity: its own, plus gravity and the M10
+   forces (cohesion, viscosity).
+2. Pressure solve: find the pressure p in each liquid cell so that, after
+   the velocities are corrected by −∇p / ρ, as much liquid flows out of
+   every cell as flows in. A free surface has p = 0; walls, solids and the
+   world edge let nothing through. Jacobi iterations (the order doesn't
+   matter, so threads can't change the result), starting from last tick's
+   p (kept per cell in `Chunk`), only in awake chunks, and across chunk
+   seams.
+3. Each particle's velocity is corrected by −∇p / ρ and `travel` moves it,
+   **in any direction, including up**. The fixed rules (diagonal, sideways)
+   are left only to sort out a move into a cell that is taken.
+
+**Speed.** Plain Jacobi moves information one cell per iteration, so a
+200-cell-wide pool would need hundreds of iterations per tick. What keeps it
+fast:
+- **Multigrid.** Each iteration works on three levels: cells, 4×4 blocks
+  (the same blocks as the gravity masses) and chunks. A V-cycle needs a
+  handful of iterations whatever the pool size, because a change crosses a
+  chunk in one coarse step.
+- **Warm start.** p barely changes from one tick to the next, so last
+  tick's p is almost the answer. Most ticks need one or two V-cycles. Stop
+  as soon as the leftover imbalance is under a tolerance, with a cap per
+  tick.
+- **Only moving liquid.** Sleeping liquid isn't solved; its p stays fixed
+  and acts as the boundary for the awake part next to it. A still ocean
+  costs nothing, and a splash into it solves only the chunks it woke.
+- **Red-black order** instead of plain Jacobi: half the cells, then the
+  other half. It converges about twice as fast, is still parallel, and
+  still doesn't depend on the thread count.
+- **Plain arrays:** one float per cell in each chunk, the same layout as
+  the cells, so the loops vectorise like the heat pass. On the GPU (M13)
+  it is the same kind of pass as `GpuHeat`.
+- **Budget:** the pressure step at most ~2 ms per tick with 100k awake
+  liquid cells on 4 threads, and the bench gets a row for it at 10k / 100k
+  / 1M. If it misses the budget, solve every other tick (warm start keeps
+  that stable) before cutting anything else.
+
+No special cases are needed for these, because pressure reaches through
+all the connected liquid at once:
+- Liquid sitting still gets exactly the depth pressure (ρ · g · depth).
+- A column pushes sideways at its foot and spreads into a pool.
+- In a U-tube or a pair of connected vessels, the high side pushes the low
+  side up until the two are level.
+- A hole in a tank wall spurts.
+- Water pushed into a closed pipe comes out the other end.
+
+Tasks
+- [ ] Velocity per liquid particle with gravity and the M10 forces, before
+      the solve.
+- [ ] Pressure solve (step 2): per-cell p in `Chunk`, starting from last
+      tick's values, boundary conditions at the surface, walls, solids and
+      Fixed edges, across seams. Kept fast (see "Speed" below).
+- [ ] Velocity correction and moves (step 3): `Liquid::step` follows the
+      corrected velocity through `travel`, up included. The fixed rules
+      only resolve blocked moves.
+- [ ] Two different liquids in contact (water under oil) share one
+      solve, each with its own ρ, so the heavier one pushes the lighter
+      one up.
+- [ ] Multigrid levels (cells, blocks, chunks), red-black order,
+      tolerance plus a cap per tick, solve only awake liquid with sleeping
+      liquid as a fixed boundary.
+- [ ] Stability: cap the velocity at the speed limit (a move of at most
+      `maxCells` per tick).
+- [ ] `make bench` rows for the pressure step at 10k / 100k / 1M awake
+      liquid cells, checked against the ~2 ms at 100k budget.
+- [ ] Sleep: a body whose pressure and velocities stopped changing goes
+      to sleep; any change in its chunks wakes it.
+- [ ] Cohesion: the `cohesion` attraction pulls surface particles in,
+      so drops and streams hold together and a thin film doesn't scatter
+      into single cells.
+- [ ] Viscosity: the same attraction, plus each particle's velocity
+      blended toward its liquid neighbours' mean by `viscosity`. Water low,
+      lava high.
+- [ ] Momentum: sideways moves go through `travel` with the particle's
+      velocity, so streams arc off ledges and a fast fall into a pool
+      throws its surface particles up and out (a splash).
+- [ ] Density layering stays: the density swap still runs, so sand sinks,
+      vapour bubbles up, and lava sits under water.
+- [ ] Oil: lighter than water, flammable, `"mix": {"Water": 0}`. It
+      checks that two liquids that don't mix form clean layers instead of
+      blending at the boundary, while water and another miscible liquid
+      would blend.
+- [ ] Tests: U-tube and connected vessels end within one row of each
+      other, also through a one-cell neck; a one-wide column spreads into
+      a pool; oil poured into water ends up as a separate layer on top
+      with a sharp boundary; dam-break front close to √(2gh); a drop in mid-air lands as
+      one mass; lava spreads slower than water; a still pool sleeps; the
+      water cycle test still keeps the water total constant.
+
+## M12: Gases on forces
+
+Goal: gases fill containers, escape through gaps, mix, rise as plumes and
+puffs, and still settle in bands around planets.
+
+Tasks
+- [ ] Gas–gas: repulsion only (`cohesion` 0), so gas spreads
+      into empty space and presses on its container.
+- [ ] Thermal kick: a random force ∝ √T from the per-chunk random stream.
+      Together with buoyancy (`ρ_air(height) − ρ_gas`, `context.height`),
+      this gives the barometric distribution. A sealed box fills, thinning
+      toward the floor for a buoyant gas. Under open sky the gas settles in a
+      band whose thickness grows with T. This replaces the spring and the
+      `bandThickness` setting; `height` in `materials.json` still overrides
+      where the band sits.
+- [ ] Mixing: the thermal kick may swap two neighbouring gas cells, with
+      a chance × their `mix` value, so gases of equal density mix unless
+      the table says they don't.
+- [ ] Fire: strong buoyancy, a big kick (hot), a lifetime, a heat source;
+      flickering colour as now.
+- [ ] Clouds: a small cloud–cloud attraction makes puffs that drift
+      instead of a flat sheet; rain and snow emits unchanged.
+- [ ] Vapour made inside water still bubbles up through the density swap.
+- [ ] Tests: sealed box filled and stable; leak through a gap until the
+      two sides even out; two gases mixed to within x% after T seconds;
+      the planet vapour shell at its band (the M4 test, same tolerance); the
+      water cycle closes.
+
+## M13: GPU liquids and gases
+
+Goal: the liquid and gas passes (forces, pressure relaxation and its
+multigrid levels) as compute shaders, the same short-range kernels as the
+CPU, following ParticleLifeCpp's GPU path.
+
+Tasks
+- [ ] `FluidEvaluator` interface (so `World` never sees GL). The awake
+      chunks are packed with a one-cell border plus a chunk-coordinate →
+      slot table on the GPU, so kernels find neighbour chunks themselves.
+- [ ] Keep the state on the GPU between substeps and iterations: upload
+      once per tick, run the force pass, all pressure iterations and the
+      velocity correction there, and read back only velocities. GPU heat
+      lost because it copied too much per substep; this must not repeat
+      that.
+- [ ] Plugs into M7's `compute.liquids` / `compute.gases` switches:
+      compare mode, fallback reasons, Auto threshold from `make bench`,
+      `make gputest` CPU vs GPU checks.
+
+## M14: UI, files and docs
+
+Tasks
+- [ ] Fluids tab: model (Rules / Forces), window radius R, pressure
+      iterations, thermal kick, force cap. The per-material `repulsion`,
+      `cohesion`, `range` and `viscosity` stay in the Materials tab, with
+      a short list of the material's `mix` exceptions (add, change,
+      remove).
+- [ ] Render: a "Colour by: Pressure" mode; force arrows (from M10).
+- [ ] World file format v+1: M8's body velocities (pressure is rebuilt
+      after a load in a few ticks). Older versions refused with a reason,
+      with a test for it this time.
+- [ ] Presets: Dam break, U-tube, Gas chamber with a gap, Binary planets.
+- [ ] README, HANDOFF and the "Things that bit us" list.
+
+## Open decisions
+
+- Window radius R: 2 (5×5) is cheap; 3 (7×7) gives smoother cohesion.
+  Decide from the M10 bench.
+- Do solids feel the forces (wet sand clumping)? Not planned: solids only
+  repel, and the density swap handles sinking.
+- Body labelling cost at 1M particles (M8): every tick or every N ticks.
+  Decide after the M8 profile.
+
+---
+
 ## Decisions
 
 - World mode: both. Fixed or Infinite is chosen in the main menu when you

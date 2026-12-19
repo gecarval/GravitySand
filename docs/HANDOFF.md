@@ -140,6 +140,12 @@ Build
 
 ## Next steps (pick one)
 
+- Part 2 of `docs/ROADMAP.md` (M7–M14): M7 first (an Auto / CPU / GPU
+  switch per simulation), then M8 (n-body bodies don't attract each other;
+  the causes are listed there), then short-range
+  neighbour forces (repulsion and a weak attraction, per-material values,
+  plus a small `mix` exception table, e.g. oil and water) for liquids and gases on the grid particles.
+
 - The manual pass above, fixing what it finds.
 - The GPU falling-sand step (roadmap M5 "later"): only worth it if the whole
   simulation state moves to the GPU; the heat experiment shows per-tick
