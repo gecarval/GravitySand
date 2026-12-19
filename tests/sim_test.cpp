@@ -495,7 +495,69 @@ static void m10Materials(const MaterialRegistry &m) {
 	std::filesystem::remove(path);
 	for (const std::string &w : res.warnings) printf("  [m10 materials] %s\n", w.c_str());
 }
+// M10: neighbour forces. Water: repulsion 100, cohesion 10, range 2.
+static size_t put(World &w, size_t material, int x, int y, float ox, float oy) {
+	const size_t i = w.getParticleCount(); w.spawn(material, x, y, false);
+	w.particle(i).offsetX = ox; w.particle(i).offsetY = oy; return i;
+}
+static void m10() {
+	MaterialRegistry m;
+	const size_t water = m.find("Water"), sand = m.find("Sand"), stone = m.find("Stone");
+	for (size_t i = 0; i < m.size(); ++i) { Substance::Properties &p = m.edit(i).editProperties(); p.repulsion = 100; p.cohesion = 10; p.range = 2; }
+	Settings s; s.world.width = 128; s.world.height = 96; s.world.preset = 0;
+	s.fluids.model = 1; s.gravity.uniform = false; s.thermal.enabled = false; s.thermal.reactions = false;
+	const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+	{ // two water cells 0.5 apart push apart, 1.5 apart pull together
+	  World w(s.world, m);
+	  const size_t a = put(w, water, 20, 20, .5f, .5f), b = put(w, water, 21, 20, 0, .5f);
+	  const size_t c = put(w, water, 60, 20, .5f, .5f), d = put(w, water, 62, 20, 0, .5f);
+	  w.step(1.f / 60, s); const std::vector<World::Force> &f = w.getForces();
+	  printf("forces: 0.5 apart %.2f / %.2f, 1.5 apart %.2f / %.2f\n", f[a].x, f[b].x, f[c].x, f[d].x);
+	  CHECK(f.size() == w.getParticleCount(), "force array size %zu", f.size());
+	  CHECK(near(f[a].x, -50) && near(f[b].x, 50) && near(f[a].y, 0), "0.5 apart: %f %f", f[a].x, f[b].x);
+	  CHECK(near(f[c].x, 5) && near(f[d].x, -5) && near(f[c].y, 0), "1.5 apart: %f %f", f[c].x, f[d].x);
+	}
+	{ // water is pushed off stone and off the Fixed world's wall; stone feels nothing
+	  World w(s.world, m);
+	  const size_t a = put(w, water, 20, 20, .5f, .5f), b = put(w, stone, 21, 20, .2f, .5f);
+	  const size_t c = put(w, water, 127, 50, .9f, .5f);
+	  w.step(1.f / 60, s); const std::vector<World::Force> &f = w.getForces();
+	  printf("forces: off stone %.2f, off wall %.2f\n", f[a].x, f[c].x);
+	  CHECK(near(f[a].x, -30) && near(f[a].y, 0), "stone push %f %f", f[a].x, f[a].y);
+	  CHECK(f[b].x == 0 && f[b].y == 0, "stone got a force");
+	  CHECK(near(f[c].x, -40) && near(f[c].y, 0), "wall push %f %f", f[c].x, f[c].y);
+	}
+	{ // a particle surrounded symmetrically feels ~nothing; one on a chunk border too
+	  World w(s.world, m); size_t mid[2] = {0, 0};
+	  for (int k = 0; k < 2; ++k) { const int cx = k ? 64 : 30, cy = k ? 64 : 30;
+		  for (int y = cy - 3; y <= cy + 3; ++y) for (int x = cx - 3; x <= cx + 3; ++x) {
+			  const size_t i = put(w, water, x, y, .5f, .5f); if (x == cx && y == cy) mid[k] = i; } }
+	  w.step(1.f / 60, s); const std::vector<World::Force> &f = w.getForces();
+	  for (int k = 0; k < 2; ++k) CHECK(std::hypot(f[mid[k]].x, f[mid[k]].y) < 1e-3, "surrounded force %d: %f %f", k, f[mid[k]].x, f[mid[k]].y);
+	}
+	{ // the thread count doesn't change the forces; nothing lost or doubled in 300 ticks
+	  Settings t; t.world = s.world; t.fluids = s.fluids; t.thermal = s.thermal; t.world.width = 320; t.world.height = 256;
+	  std::vector<World::Force> last[2]; unsigned long long h[2]; size_t n = 0, counts[2];
+	  for (int k = 0; k < 2; ++k) {
+		  t.time.threads = k ? 4 : 1; World w(t.world, m);
+		  for (int y = 60; y < 250; ++y) for (int x = 20; x < 300; ++x) w.spawn((x / 40 + y / 40) % 3 == 0 ? sand : (x * 7 + y * 3) % 23 == 0 ? stone : water, x, y, false);
+		  n = w.getParticleCount(); bool sized = true;
+		  for (int i = 0; i < 300; ++i) { w.step(1.f / 60, t); sized = sized && w.getForces().size() == w.getParticleCount(); if (i == 100) last[k] = w.getForces(); }
+		  CHECK(sized, "force array not sized like the pool");
+		  CHECK(consistent(w, "forces"), "forces world inconsistent (%d threads)", k ? 4 : 1);
+		  counts[k] = w.getParticleCount(); h[k] = hash(w);
+	  }
+	  bool same = last[0].size() == last[1].size(); size_t pushed = 0;
+	  for (size_t i = 0; same && i < last[0].size(); ++i) { same = last[0][i].x == last[1][i].x && last[0][i].y == last[1][i].y; pushed += last[0][i].x != 0 || last[0][i].y != 0; }
+	  printf("forces threads: %zu particles, after 300 ticks %zu / %zu, forces equal=%d (%zu non-zero), worlds equal=%d\n", n, counts[0], counts[1], same, pushed, h[0] == h[1]);
+	  CHECK(same && pushed > 0, "forces differ between 1 and 4 threads");
+	  CHECK(h[0] == h[1], "forces world differs between 1 and 4 threads");
+	  CHECK(counts[0] == n && counts[1] == n, "particles lost or doubled: %zu %zu of %zu", counts[0], counts[1], n);
+	}
+}
+
 int main() {
+	m10();
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
 	s.world.width = 128; s.world.height = 96; s.world.preset = 0;

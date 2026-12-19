@@ -127,6 +127,38 @@ static double heatOnly(std::size_t target, Settings::Compute mode, GpuHeat *gpu,
 	return mode == Settings::Compute::Gpu && !w.getComputeStatus().heatGpu ? -1.0 : ms;
 }
 
+// Force pass only (M10): a packed square of water with the Forces model,
+// every chunk kept awake, nothing moving (no gravity), heat off.
+static double forcesOnly(std::size_t target, int threads) {
+	MaterialRegistry m;
+	Settings		 s;
+	const int		 side = static_cast<int>(std::sqrt(static_cast<double>(target)));
+	s.world.width = static_cast<float>((side + 63) / 64 * 64);
+	s.world.height = s.world.width;
+	s.world.preset = 0;
+	s.world.maxParticles = 4000000;
+	s.gravity.uniform = false;
+	s.thermal.enabled = false;
+	s.thermal.reactions = false;
+	s.fluids.model = 1;
+	s.time.threads = static_cast<float>(threads);
+	World w(s.world, m);
+	const std::size_t water = m.find("Water");
+	Substance::Properties &p = m.edit(water).editProperties();
+	p.repulsion = 100.0f;
+	p.cohesion = 10.0f;
+	for (int y = 0; y < side; ++y)
+		for (int x = 0; x < side; ++x) w.spawn(water, x, y, false);
+	constexpr int warmup = 3, ticks = 12;
+	double		  ms = 0;
+	for (int t = 0; t < warmup + ticks; ++t) {
+		w.wakeAll();
+		w.step(1.f / 60, s);
+		if (t >= warmup) ms += w.getTimings().forces / ticks;
+	}
+	return ms;
+}
+
 int main() {
 	HeadlessGL				  context;
 	std::unique_ptr<GpuGravity> gpu;
@@ -170,6 +202,12 @@ int main() {
 		char gpuText[32] = "n/a";
 		if (onGpu >= 0) std::snprintf(gpuText, sizeof(gpuText), "%.2f", onGpu);
 		std::printf("| %zu | %.2f | %.2f | %s |\n", n, one, all, gpuText);
+		std::fflush(stdout);
+	}
+	std::printf("\n| Water particles (forces only) | Force pass, 1 thread (ms) | Force pass, %d threads (ms) |\n", omp_get_max_threads());
+	std::printf("|---:|---:|---:|\n");
+	for (std::size_t n : {10000u, 100000u, 1000000u}) {
+		std::printf("| %zu | %.2f | %.2f |\n", n, forcesOnly(n, 1), forcesOnly(n, 0));
 		std::fflush(stdout);
 	}
 	return 0;
