@@ -85,7 +85,7 @@ static double energy(World &w, const MaterialRegistry &m) { double e = 0; for (s
 static void m3(const MaterialRegistry &m) {
 	ReactionTable table(m);
 	{ std::vector<std::string> warnings; ReactionTable t(m);
-	  CHECK(t.parse(std::string(ReactionTable::defaults()), m, warnings) && warnings.empty() && t.size() == 11, "default reactions: %zu warnings", warnings.size());
+	  CHECK(t.parse(std::string(ReactionTable::defaults()), m, warnings) && warnings.empty() && t.size() == 13, "default reactions: %zu warnings", warnings.size());
 	  warnings.clear();
 	  CHECK(t.parse(R"({"reactions":[{"from":"Stone","above":900,"to":"Lava"},{"from":"Lava","below":1000,"to":"Stone"},{"from":"Nope","above":1,"to":"Sand"},{"from":"Sand","to":"Glass"}]})", m, warnings), "parse failed");
 	  for (auto &w : warnings) printf("  reactions warning: %s\n", w.c_str());
@@ -556,8 +556,93 @@ static void m10() {
 	}
 }
 
+// M11: viscosity and oil.
+static void m11Viscosity() {
+	MaterialRegistry m;
+	const size_t water = m.find("Water"), lava = m.find("Lava"), oil = m.find("Oil"), fire = m.find("Fire");
+	CHECK(oil != MaterialRegistry::npos && fire != MaterialRegistry::npos, "no oil or fire");
+	if (oil == MaterialRegistry::npos) return;
+	const auto &po = m.at(oil).getProperties(), &pw = m.at(water).getProperties(), &pl = m.at(lava).getProperties();
+	CHECK(pw.viscosity > 0 && pw.viscosity < po.viscosity && po.viscosity < pl.viscosity && m.at(fire).getProperties().viscosity == 0, "default viscosities %g %g %g", pw.viscosity, po.viscosity, pl.viscosity);
+	CHECK(po.kind == Substance::Kind::Liquid && po.density < pw.density && m.mix(oil, water) == 0 && m.mix(water, oil) == 0, "oil not a light liquid that keeps off water");
+	{ // the key loads, clamps and saves
+	  const char *path = "m11_materials_test.json";
+	  { std::ofstream out(path); out << R"({"materials": [{"name": "A", "class": "liquid", "viscosity": 3}, {"name": "B", "class": "liquid", "viscosity": -1}, {"name": "C", "class": "liquid", "viscosity": 0.25}]})"; }
+	  MaterialRegistry r; const MaterialRegistry::LoadResult res = r.load(path);
+	  CHECK(r.at(r.find("A")).getProperties().viscosity == 1 && r.at(r.find("B")).getProperties().viscosity == 0 && r.at(r.find("C")).getProperties().viscosity == 0.25f, "viscosity not clamped");
+	  CHECK(warned(res, "A: viscosity: out of range") && !warned(res, "unknown property"), "viscosity warnings wrong");
+	  std::string error; CHECK(r.save(path, error), "save failed: %s", error.c_str());
+	  MaterialRegistry again; again.load(path);
+	  CHECK(again.at(again.find("C")).getProperties().viscosity == 0.25f, "viscosity lost on save");
+	  std::filesystem::remove(path);
+	}
+	Settings s; s.world.width = 128; s.world.height = 96; s.world.preset = 0;
+	s.fluids.model = 1; s.gravity.uniform = false; s.thermal.enabled = false; s.thermal.reactions = false;
+	// The viscous term: forces with velocities +10 / -10 minus forces at rest.
+	const auto viscous = [&](const MaterialRegistry &reg, size_t material) {
+		float f[2][2];
+		for (int moving = 0; moving < 2; ++moving) {
+			World w(s.world, reg);
+			const size_t a = put(w, material, 20, 20, .5f, .5f), b = put(w, material, 21, 20, .5f, .5f);
+			w.particle(a).velocityX = moving ? 10.f : 0.f; w.particle(b).velocityX = moving ? -10.f : 0.f;
+			w.step(1.f / 60, s); f[moving][0] = w.getForces()[a].x; f[moving][1] = w.getForces()[b].x;
+		}
+		return std::make_pair(f[1][0] - f[0][0], f[1][1] - f[0][1]);
+	};
+	const auto [wa, wb] = viscous(m, water);
+	const auto [la, lb] = viscous(m, lava);
+	MaterialRegistry thin; thin.edit(water).editProperties().viscosity = 0;
+	const auto [za, zb] = viscous(thin, water);
+	// Two equal masses: k * (mean - v) / dt = k * -10 * 60 on the faster one.
+	const float expectWater = -600 * pw.viscosity, expectLava = -600 * pl.viscosity;
+	printf("viscosity: water %.2f / %.2f (expect %.2f), lava %.2f / %.2f (expect %.2f), none %.3f / %.3f\n", wa, wb, expectWater, la, lb, expectLava, za, zb);
+	CHECK(std::fabs(wa - expectWater) < 1e-2f && std::fabs(wb + expectWater) < 1e-2f, "water viscous term %f %f", wa, wb);
+	CHECK(std::fabs(la - expectLava) < 1e-1f && std::fabs(lb + expectLava) < 1e-1f && -la > -wa, "lava viscous term %f %f", la, lb);
+	CHECK(za == 0 && zb == 0, "zero viscosity still drags %f %f", za, zb);
+	{ // a tick at viscosity 1 meets at the mean and doesn't swap the velocities
+	  MaterialRegistry thick; thick.edit(water).editProperties().viscosity = 1;
+	  const auto [ta, tb] = viscous(thick, water);
+	  const float va = 10 + ta / 60, vb = -10 + tb / 60;
+	  CHECK(std::fabs(va) < 1e-3f && std::fabs(vb) < 1e-3f, "viscosity 1 overshoots: %f %f", va, vb);
+	}
+	{ // Rules model: oil poured onto water, and oil under water, end as a layer on top
+	  Settings r; r.world = s.world; r.thermal.enabled = false; r.thermal.reactions = false;
+	  for (int under = 0; under < 2; ++under) {
+		  World w(r.world, m); const size_t stone = m.find("Stone");
+		  for (int y = 40; y < 96; ++y) { w.spawn(stone, 39, y, false); w.spawn(stone, 60, y, false); }
+		  for (int y = 56; y < 96; ++y) for (int x = 40; x < 60; ++x) w.spawn((y < 76) != (under == 1) ? oil : water, x, y, false);
+		  const size_t nOil = countOf(w, oil), nWater = countOf(w, water);
+		  run(w, r, 1200, under ? "oil under water" : "oil on water");
+		  int bad = 0, columns = 0;
+		  for (int x = 0; x < 128; ++x) {
+			  int lowOil = -1, highWater = 1 << 30;
+			  for (int y = 0; y < 96; ++y) { const Particle *p = w.particleAt(x, y); if (!p) continue;
+				  if (p->material == oil) lowOil = std::max(lowOil, y); else if (p->material == water) highWater = std::min(highWater, y); }
+			  if (lowOil >= 0 && highWater < (1 << 30)) { ++columns; bad += lowOil > highWater + 1; }
+		  }
+		  printf("%s: oil %zu/%zu water %zu/%zu, oil top %d bottom %d, water top %d, %d of %d columns out of order\n", under ? "oil under water" : "oil on water", countOf(w, oil), nOil, countOf(w, water), nWater, highest(w, oil), lowest(w, oil), highest(w, water), bad, columns);
+		  CHECK(countOf(w, oil) == nOil && countOf(w, water) == nWater, "oil/water lost");
+		  CHECK(bad == 0, "oil below water in %d columns (%s)", bad, under ? "under" : "on");
+	  }
+	}
+	{ // oil touching fire burns, and hot oil ignites
+	  ReactionTable table(m); Settings r; r.world = s.world;
+	  World w(r.world, m, &table);
+	  for (int y = 80; y < 96; ++y) for (int x = 20; x < 40; ++x) w.spawn(oil, x, y, false);
+	  for (int x = 20; x < 40; ++x) w.spawn(fire, x, 79, false);
+	  World h(r.world, m, &table);
+	  for (int y = 80; y < 96; ++y) for (int x = 80; x < 100; ++x) { const size_t i = h.getParticleCount(); h.spawn(oil, x, y, false); h.particle(i).temperature = 400; }
+	  const size_t n = countOf(w, oil), nh = countOf(h, oil);
+	  run(w, r, 120, "oil + fire"); run(h, r, 10, "hot oil");
+	  printf("oil burns: %zu of %zu oil left after 2 s next to fire; hot oil %zu of %zu left after 10 ticks\n", countOf(w, oil), n, countOf(h, oil), nh);
+	  CHECK(countOf(w, oil) < n, "oil next to fire didn't burn");
+	  CHECK(countOf(h, oil) == 0, "hot oil didn't ignite (%zu left)", countOf(h, oil));
+	}
+}
+
 int main() {
 	m10();
+	m11Viscosity();
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
 	s.world.width = 128; s.world.height = 96; s.world.preset = 0;

@@ -15,7 +15,9 @@ using Json = nlohmann::json;
 // Forces are accelerations in cells/s2, against a default uniform gravity
 // of 50: liquids repel at 4x gravity and gases at 2x, so a cell holds up
 // the column above it; liquid cohesion is a fraction of gravity, 0.1x for
-// Water and 0.3x for the stickier Lava. Gases don't stick.
+// Water and 0.3x for the stickier Lava. Gases don't stick. Viscosity is
+// the share of the velocity gap to the neighbours closed per tick: Water
+// 0.05, Oil 0.2, Lava 0.6.
 
 static constexpr const char *defaultMaterials = R"({
   "materials": [
@@ -36,11 +38,11 @@ static constexpr const char *defaultMaterials = R"({
       "temperature": -5, "conductivity": 0.05, "heatCapacity": 2 },
     { "name": "Water", "class": "liquid", "color": "#2E6FD8", "shade": 0.05,
       "density": 1.0, "fluidity": 4, "conductivity": 0.3, "heatCapacity": 4,
-      "repulsion": 200, "cohesion": 5, "range": 2 },
+      "repulsion": 200, "cohesion": 5, "range": 2, "viscosity": 0.05 },
     { "name": "Lava", "class": "liquid", "color": "#FF4A10", "shade": 0.12,
       "density": 2.6, "fluidity": 1, "friction": 0.6, "temperature": 1400,
       "conductivity": 0.2, "heatCapacity": 1.5, "repulsion": 200,
-      "cohesion": 15, "range": 2 },
+      "cohesion": 15, "range": 2, "viscosity": 0.6 },
     { "name": "Fire", "class": "gas", "color": "#FFD040", "colorEnd": "#B01800",
       "shade": 0.1, "density": 0.0003, "gravityScale": -0.6, "drag": 2,
       "drift": 0.4, "fluidity": 1, "life": [0.4, 1.2], "temperature": 800,
@@ -53,7 +55,11 @@ static constexpr const char *defaultMaterials = R"({
     { "name": "Cloud", "class": "gas", "color": "#E6EAF0", "shade": 0.04,
       "density": 0.0002, "gravityScale": -0.2, "drag": 4, "drift": 0.3,
       "fluidity": 2, "temperature": 0, "conductivity": 0.2,
-      "repulsion": 100, "cohesion": 0 }
+      "repulsion": 100, "cohesion": 0 },
+    { "name": "Oil", "class": "liquid", "color": "#7A4A0E", "shade": 0.06,
+      "density": 0.85, "fluidity": 3, "conductivity": 0.15, "heatCapacity": 2,
+      "repulsion": 200, "cohesion": 7, "range": 2, "viscosity": 0.2,
+      "mix": { "Water": 0 } }
   ]
 }
 )";
@@ -181,7 +187,8 @@ static const char *knownKeys[] = {
 	"density",	 "gravityScale", "drag",  "restitution", "friction",
 	"fluidity",	 "drift",		 "rigid", "life",	 "temperature",
 	"band",		 "height",		 "conductivity", "heatCapacity",
-	"heatSource", "repulsion",	 "cohesion",	 "range", "mix"};
+	"heatSource", "repulsion",	 "cohesion",	 "range", "viscosity",
+	"mix"};
 
 static std::unique_ptr<Substance> readMaterial(const Json &json,
 											  std::size_t index,
@@ -239,6 +246,7 @@ static std::unique_ptr<Substance> readMaterial(const Json &json,
 	reader.number("repulsion", properties.repulsion, 0.0f, 2000.0f);
 	reader.number("cohesion", properties.cohesion, 0.0f, 500.0f);
 	reader.number("range", properties.range, 1.0f, 4.0f);
+	reader.number("viscosity", properties.viscosity, 0.0f, 1.0f);
 	reader.mix(mix);
 
 	switch (properties.kind) {
@@ -452,6 +460,7 @@ bool MaterialRegistry::save(const std::string &path, std::string &error) const {
 		json["repulsion"] = rounded(p.repulsion);
 		json["cohesion"] = rounded(p.cohesion);
 		json["range"] = rounded(p.range);
+		json["viscosity"] = rounded(p.viscosity);
 		if (i < _mixMaps.size() && !_mixMaps[i].empty()) {
 			Json mix = Json::object();
 			for (const auto &[name, value] : _mixMaps[i])

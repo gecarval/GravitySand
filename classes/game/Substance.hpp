@@ -93,6 +93,9 @@ class Substance : public Object {
 		float		  repulsion = 0.0f;
 		float		  cohesion = 0.0f;
 		float		  range = 2.0f;
+		// M11: the share of the velocity gap to the liquid neighbours' mean
+		// closed each tick (0..1).
+		float		  viscosity = 0.0f;
 	};
 
   protected:

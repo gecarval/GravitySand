@@ -3,8 +3,10 @@
 // With "Fluid model: Forces", every awake liquid or gas particle sums the
 // forces from the occupied cells within `fluids.radius` before the scan:
 // repulsion below one cell, a weak cohesion out to the material's `range`,
-// scaled by the materials' `mix`; solids, walls and edges only repel. The
-// pass only reads the grid and writes _forces, in parallel over chunks.
+// scaled by the materials' `mix`; solids, walls and edges only repel. An
+// awake liquid also has its velocity blended toward its liquid neighbours'
+// by `viscosity` (M11). The pass only reads the grid and writes _forces,
+// in parallel over chunks.
 #include "World.hpp"
 #include "Profiler.hpp"
 
@@ -23,10 +25,13 @@ namespace {
 struct ForceTables {
 	std::size_t				  count = 0;
 	std::vector<std::uint8_t> fluid;
+	std::vector<std::uint8_t> liquid;
+	std::vector<float>		  mass; // density, one cell's worth
 	std::vector<float>		  repulsion;
 	std::vector<float>		  cohesion; // min(cohesion) * mix
 	std::vector<float>		  range;	// min(range)
 	std::vector<float>		  apart;	// own repulsion * (1 - mix)
+	std::vector<float>		  viscosity; // min(viscosity) * mix, 0..1
 };
 
 ForceTables buildTables(const MaterialRegistry &materials) {
@@ -34,12 +39,17 @@ ForceTables buildTables(const MaterialRegistry &materials) {
 	const std::size_t n = materials.size();
 	t.count = n;
 	t.fluid.resize(n);
+	t.liquid.resize(n);
+	t.mass.resize(n);
+	t.viscosity.resize(n * n);
 	t.repulsion.resize(n);
 	t.cohesion.resize(n * n);
 	t.range.resize(n * n);
 	t.apart.resize(n * n);
 	for (std::size_t a = 0; a < n; ++a) {
 		t.fluid[a] = materials.at(a).getKind() != Substance::Kind::Solid;
+		t.liquid[a] = materials.at(a).getKind() == Substance::Kind::Liquid;
+		t.mass[a] = std::max(0.0f, materials.at(a).getProperties().density);
 		t.repulsion[a] = std::max(0.0f, materials.at(a).getProperties().repulsion);
 	}
 	for (std::size_t a = 0; a < n; ++a)
@@ -51,6 +61,12 @@ ForceTables buildTables(const MaterialRegistry &materials) {
 				std::max(0.0f, std::min(pa.cohesion, pb.cohesion)) * mix;
 			t.range[a * n + b] = std::min(pa.range, pb.range);
 			t.apart[a * n + b] = t.repulsion[a] * (1.0f - mix);
+			t.viscosity[a * n + b] =
+				t.liquid[a] && t.liquid[b]
+					? std::clamp(std::min(pa.viscosity, pb.viscosity), 0.0f,
+								 1.0f) *
+						  mix
+					: 0.0f;
 		}
 	return t;
 }
@@ -62,10 +78,17 @@ ForceTables buildTables(const MaterialRegistry &materials) {
 // strong; from 1 to `range` the pair cohesion pulls, falling linearly to
 // zero at `range`; a pair with mix < 1 also pushes (1 - r / range) strong.
 // Solids, walls and edges only push.
+//
+// Viscosity: a liquid's acceleration also gets
+// sum_j m_j k_ab (v_j - v) / ((m_a + sum_j m_j) dt) over its liquid
+// neighbours j, k_ab = min(viscosity) * mix. It is k times the gap to the
+// mass-weighted mean velocity of the particle and its neighbours, so one
+// tick closes at most a share k <= 1 of it and two particles meet at
+// their mean instead of swapping velocities. The smaller viscosity keeps
+// water thin next to lava, and mix 0 (oil on water) lets layers slide.
 World &World::computeForces(const StepContext &context,
 							const Settings	  &settings) {
 	PROFILE_ZONE("computeForces");
-	(void)context;
 	if (settings.fluids.getModel() != Settings::FluidModel::Forces) {
 		_forces.clear();
 		return *this;
@@ -73,6 +96,7 @@ World &World::computeForces(const StepContext &context,
 	_forces.assign(_particles.size(), Force{});
 	if (_particles.empty()) return *this;
 	const ForceTables t = buildTables(_materials);
+	const float		  invDt = context.dt > 0.0f ? 1.0f / context.dt : 0.0f;
 	const std::size_t n = t.count;
 	const int		  reach =
 		  std::clamp(static_cast<int>(std::lround(settings.fluids.radius)), 1,
@@ -113,8 +137,13 @@ World &World::computeForces(const StepContext &context,
 			const float	  *cohesion = &t.cohesion[a * n];
 			const float	  *range = &t.range[a * n];
 			const float	  *apart = &t.apart[a * n];
+			const float	  *viscosity = &t.viscosity[a * n];
+			const bool		   liquid = t.liquid[a] && invDt > 0.0f;
 			float			   fx = 0.0f;
 			float			   fy = 0.0f;
+			float			   mass = t.mass[a];
+			float			   gapX = 0.0f;
+			float			   gapY = 0.0f;
 			for (int dy = -reach; dy <= reach; ++dy)
 				for (int dx = -reach; dx <= reach; ++dx) {
 					if (dx == 0 && dy == 0) continue;
@@ -159,6 +188,14 @@ World &World::computeForces(const StepContext &context,
 						ry += q.offsetY;
 						b = q.material;
 						wall = !t.fluid[b];
+						if (liquid && t.liquid[b]) {
+							const float m = t.mass[b];
+							mass += m;
+							gapX += m * viscosity[b] *
+									(q.velocityX - self.velocityX);
+							gapY += m * viscosity[b] *
+									(q.velocityY - self.velocityY);
+						}
 					}
 					const float r2 = rx * rx + ry * ry;
 					if (r2 < 1e-12f) continue;
@@ -183,6 +220,10 @@ World &World::computeForces(const StepContext &context,
 					fx += scale * rx;
 					fy += scale * ry;
 				}
+			if (liquid && mass > 0.0f) {
+				fx += gapX * invDt / mass;
+				fy += gapY * invDt / mass;
+			}
 			_forces[static_cast<std::size_t>(index)] = Force{fx, fy};
 		}
 	}

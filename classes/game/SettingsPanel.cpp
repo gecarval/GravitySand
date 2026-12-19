@@ -187,6 +187,8 @@ SettingsPanel &SettingsPanel::buildMaterialsPage() {
 				   &P::cohesion);
 	materialSlider(page, "Cohesion range (cells)", 1.0f, 4.0f, 0.1f,
 				   &P::range);
+	materialSlider(page, "Viscosity (forces)", 0.0f, 1.0f, 0.01f,
+				   &P::viscosity);
 	materialSlider(page, "Colour variation", 0.0f, 0.5f, 0.01f, &P::shade);
 	materialToggle(page, "Rigid (never moves)", &P::rigid);
 	materialToggle(page, "Gas settles in a band", &P::band);
