@@ -71,10 +71,17 @@ class World : public Object {
 		float		radius = 0.0f;
 	};
 
+	// Neighbour force on one particle (cells/s2), from computeForces().
+	struct Force {
+		float x = 0.0f;
+		float y = 0.0f;
+	};
+
 	// Milliseconds spent in each phase of the last tick.
 	struct Timings {
 		float gravity = 0.0f;
 		float bodies = 0.0f;
+		float forces = 0.0f;
 		float scan = 0.0f;
 		float heat = 0.0f;
 		float reactions = 0.0f;
@@ -219,6 +226,10 @@ class World : public Object {
 	// Momentum each body's grains lost this tick, x then y per
 	// body, in fixed point so the sum doesn't depend on the thread count.
 	std::vector<std::int64_t>							_bodyLoss;
+	// Neighbour force per particle (M10), indexed like the pool and
+	// recomputed before every scan when the fluid model is Forces; empty
+	// otherwise. Only valid until the scan's removals.
+	std::vector<Force>									_forces;
 	// Chunk textures live in a few large atlases, so chunks drawn with the
 	// same one batch into one draw call. Freed chunks give their slot back.
 	std::vector<Texture2D>								_atlases;
@@ -365,6 +376,8 @@ class World : public Object {
 	World			  &impact(std::size_t body, float dx, float dy);
 	void			   loseMomentum(const Particle &particle, float x, float y);
 	World			  &applyBodyLoss();
+	World			  &computeForces(const StepContext &context,
+									 const Settings &settings);
 	World			  &sortParticles();
 	World			  &dissolveBodies();
 	World			  &startOrbit(float g);
@@ -461,6 +474,7 @@ class World : public Object {
 	float					getGravityMs() const noexcept;
 	float					getSurfacePotential() const noexcept;
 	const Timings		   &getTimings() const noexcept;
+	const std::vector<Force> &getForces() const noexcept;
 	World				   &setFieldEvaluator(FieldEvaluator *evaluator) noexcept;
 	World				   &setHeatEvaluator(HeatEvaluator *evaluator) noexcept;
 	const ComputeStatus	   &getComputeStatus() const noexcept;

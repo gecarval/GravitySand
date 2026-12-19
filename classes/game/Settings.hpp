@@ -93,6 +93,17 @@ class Settings : public Object {
 		bool  reactions = true;
 	};
 
+	enum class FluidModel : std::size_t { Rules, Forces };
+
+	// How liquids and gases move (M10): the falling-sand rules, or forces
+	// from their neighbours within `radius` cells.
+	struct Fluids {
+		std::size_t model = 0;
+		float		radius = 2.0f;
+
+		FluidModel getModel() const noexcept;
+	};
+
 	enum class RenderMode : std::size_t {
 		Material,
 		Temperature,
@@ -204,6 +215,7 @@ class Settings : public Object {
 	Gravity	   gravity;
 	Atmosphere atmosphere;
 	Thermal	   thermal;
+	Fluids	   fluids;
 	Render	   render;
 	Brush	brush;
 	ComputeModes compute;

@@ -324,7 +324,7 @@ App &App::applyScenarioGravity() {
 // Physics sections travel with the world; render, brush, debug and keys
 // stay the viewer's own.
 static const std::vector<std::string> worldSections = {
-	"time", "world", "gravity", "atmosphere", "thermal"};
+	"time", "world", "gravity", "atmosphere", "thermal", "fluids"};
 
 App &App::saveWorld(const std::string &path) {
 	if (!_world) return *this;

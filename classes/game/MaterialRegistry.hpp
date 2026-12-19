@@ -24,6 +24,9 @@ class MaterialRegistry : public Object {
 
   private:
 	std::vector<std::unique_ptr<Substance>> _materials;
+	// Pairwise `mix` (M10), size() x size(), 1 unless a material's "mix"
+	// map says otherwise; symmetric.
+	std::vector<float>						_mix;
 
 	static bool parseInto(const std::string						&text,
 						  std::vector<std::unique_ptr<Substance>> &materials,
@@ -45,6 +48,7 @@ class MaterialRegistry : public Object {
 	Substance		&edit(std::size_t index) noexcept;
 	std::size_t		size() const noexcept;
 	std::size_t		find(std::string_view name) const noexcept;
+	float			mix(std::size_t a, std::size_t b) const noexcept;
 
 	static std::string_view defaults() noexcept;
 

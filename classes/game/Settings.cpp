@@ -14,6 +14,10 @@ using Json = nlohmann::json;
 static const std::vector<std::string> edgeNames = {"Wall", "Void", "Wrap"};
 static const int					  chunkSizes[] = {16, 32, 64, 128, 256};
 
+Settings::FluidModel Settings::Fluids::getModel() const noexcept {
+	return model == 1 ? FluidModel::Forces : FluidModel::Rules;
+}
+
 Settings::WorldMode Settings::World::getMode() const noexcept {
 	return static_cast<WorldMode>(mode);
 }
@@ -200,6 +204,13 @@ Settings::Settings() {
 		   "Latent heat (melting and boiling cost energy)",
 		   thermal.latentHeat)
 		.visible = [this] { return thermal.reactions; };
+
+	Section &fluidsSection = addSection("fluids", "Fluids");
+	choice(fluidsSection, "model", "Fluid model", fluids.model,
+		   {"Rules", "Forces"});
+	number(fluidsSection, "radius", "Neighbour radius (cells)", fluids.radius,
+		   1, 4, 1)
+		.visible = [this] { return fluids.getModel() == FluidModel::Forces; };
 
 	Section &renderSection = addSection("render", "Render");
 	choice(renderSection, "mode", "Colour by", render.mode,

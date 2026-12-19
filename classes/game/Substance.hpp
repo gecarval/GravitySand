@@ -81,6 +81,11 @@ class Substance : public Object {
 		float		  conductivity = 0.2f;
 		float		  heatCapacity = 1.0f;
 		bool		  heatSource = false;
+		// Neighbour forces (M10, "Fluid model: Forces"): push below one
+		// cell, a weak pull of `cohesion` out to `range` cells.
+		float		  repulsion = 0.0f;
+		float		  cohesion = 0.0f;
+		float		  range = 2.0f;
 	};
 
   protected:

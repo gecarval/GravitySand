@@ -411,3 +411,9 @@ std::size_t MaterialRegistry::find(std::string_view name) const noexcept {
 std::string_view MaterialRegistry::className() const noexcept {
 	return "MaterialRegistry";
 }
+
+float MaterialRegistry::mix(std::size_t a, std::size_t b) const noexcept {
+	const std::size_t n = _materials.size();
+	if (a >= n || b >= n || _mix.size() != n * n) return 1.0f;
+	return _mix[a * n + b];
+}
