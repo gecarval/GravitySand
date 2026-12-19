@@ -219,6 +219,11 @@ class World : public Object {
 	// Momentum each body's grains lost this tick, x then y per
 	// body, in fixed point so the sum doesn't depend on the thread count.
 	std::vector<std::int64_t>							_bodyLoss;
+	// Chunk textures live in a few large atlases, so chunks drawn with the
+	// same one batch into one draw call. Freed chunks give their slot back.
+	std::vector<Texture2D>								_atlases;
+	std::vector<int>									_freeSlots;
+	int													_nextSlot = 0;
 	// Bumped whenever particle indices or materials change (removal,
 	// conversion, raw insert): body member lists must be gathered again.
 	std::uint64_t										_layout = 0;
@@ -240,6 +245,7 @@ class World : public Object {
 	static constexpr int   _heatTicks = 30;
 	static constexpr std::uint64_t _awakeHeatTicks = 4;
 	static constexpr std::uint64_t _sortTicks = 120;
+	static constexpr int		   _atlasSize = 2048;
 	static constexpr std::size_t   _sortMinParticles = 16384;
 	static constexpr float _heatQuiet = 0.01f;
 	static constexpr float _maxPairCoefficient = 0.25f;
@@ -365,7 +371,9 @@ class World : public Object {
 	World			  &lift(std::int32_t x, std::int32_t y);
 	World			  &drop(std::size_t index, std::int32_t x, std::int32_t y);
 	bool			   touchesAnything(const Particle &particle) const;
-	World			  &refreshPixels(Chunk &chunk);
+	void			   colourPixels(Chunk &chunk) const;
+	World			  &uploadPixels(Chunk &chunk);
+	raylib::Rectangle  atlasSource(int slot) const noexcept;
 	raylib::Color	   pixelFor(const Chunk &chunk, const Particle &particle) const;
 
   public:
@@ -375,7 +383,7 @@ class World : public Object {
 	World(const World &other) = delete;
 	World &operator=(World &&other) = delete;
 	World &operator=(const World &other) = delete;
-	~World() noexcept override = default;
+	~World() noexcept override;
 
 	World &step(float dt, const Settings &settings);
 	World &draw(const Settings::Render &render, raylib::Rectangle view,

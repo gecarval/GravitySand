@@ -8,7 +8,7 @@
 #include <vector>
 
 // A square block of cells. Each cell holds a particle index or -1. The chunk
-// also keeps the pixels and texture it is drawn with.
+// also keeps its pixels and its slot in the world's texture atlases.
 struct Chunk {
 	std::int32_t			  chunkX;
 	std::int32_t			  chunkY;
@@ -27,7 +27,7 @@ struct Chunk {
 	std::uint64_t			  fieldTick;
 	bool					  hasField;
 	bool					  hasMass;
-	Texture2D				  texture;
+	int						  slot; // atlas slot (World), -1 until first drawn
 	// Written from two scan threads when a particle crosses into a
 	// neighbour chunk, hence atomic.
 	std::atomic<std::int32_t> count;
@@ -45,15 +45,12 @@ struct Chunk {
 	Chunk(std::int32_t x, std::int32_t y, int size)
 		: chunkX(x), chunkY(y),
 		  cells(static_cast<std::size_t>(size) * size, -1), fieldTick(0),
-		  hasField(false), hasMass(false), texture(),
+		  hasField(false), hasMass(false), slot(-1),
 		  count(0), awake(0), emptyTicks(0), heat(0), changed(false),
 		  active(false), pixelsDirty(true), snapshotTick(0), heatMark(false) {
 	}
 	Chunk(const Chunk &other) = delete;
 	Chunk &operator=(const Chunk &other) = delete;
-	~Chunk() {
-		if (texture.id != 0) UnloadTexture(texture);
-	}
 };
 
 #endif // CHUNK_HPP

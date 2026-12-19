@@ -1192,7 +1192,11 @@ World &World::settleChunks() {
 		if (!isFixed() && chunk->emptyTicks > _freeAfterTicks)
 			empty.push_back(id);
 	}
-	for (std::uint64_t id : empty) _chunks.erase(id);
+	for (std::uint64_t id : empty) {
+		const auto found = _chunks.find(id);
+		if (found->second->slot >= 0) _freeSlots.push_back(found->second->slot);
+		_chunks.erase(found);
+	}
 	if (!empty.empty()) _generation = nextGeneration();
 	if (_chunkLimitHit && canCreateChunk()) _chunkLimitHit = false;
 	return *this;
@@ -1246,27 +1250,59 @@ raylib::Color World::pixelFor(const Chunk &chunk, const Particle &particle) cons
 	return substance.colorOf(particle);
 }
 
-World &World::refreshPixels(Chunk &chunk) {
-	PROFILE_ZONE("refreshPixels");
+// Colours a chunk's cells (CPU only, so dirty chunks run in parallel).
+void World::colourPixels(Chunk &chunk) const {
 	chunk.pixels.resize(chunk.cells.size());
 	for (std::size_t i = 0; i < chunk.cells.size(); ++i) {
 		const std::int32_t index = chunk.cells[i];
-		if (index < 0) {
-			chunk.pixels[i] = BLANK;
-			continue;
-		}
 		chunk.pixels[i] =
-			pixelFor(chunk, _particles[static_cast<std::size_t>(index)]);
-	}
-	if (chunk.texture.id == 0) {
-		const Image image{chunk.pixels.data(), _size, _size, 1,
-						  PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-		chunk.texture = LoadTextureFromImage(image);
-	} else {
-		UpdateTexture(chunk.texture, chunk.pixels.data());
+			index < 0 ? BLANK
+					  : pixelFor(chunk, _particles[static_cast<std::size_t>(index)]);
 	}
 	chunk.pixelsDirty = false;
+}
+
+// Where a slot sits in its atlas, inset by a hundredth of a texel so
+// nearest sampling at the quad's edge never reads the next slot.
+raylib::Rectangle World::atlasSource(int slot) const noexcept {
+	const int	perRow = _atlasSize / _size;
+	const int	local = slot % (perRow * perRow);
+	const float inset = 0.01f;
+	return raylib::Rectangle(static_cast<float>((local % perRow) * _size) + inset,
+							 static_cast<float>((local / perRow) * _size) + inset,
+							 static_cast<float>(_size) - 2.0f * inset,
+							 static_cast<float>(_size) - 2.0f * inset);
+}
+
+// Copies a chunk's pixels into its atlas slot (GL, main thread only).
+World &World::uploadPixels(Chunk &chunk) {
+	PROFILE_ZONE("uploadPixels");
+	const int perAtlas = (_atlasSize / _size) * (_atlasSize / _size);
+	if (chunk.slot < 0) {
+		if (!_freeSlots.empty()) {
+			chunk.slot = _freeSlots.back();
+			_freeSlots.pop_back();
+		} else {
+			chunk.slot = _nextSlot++;
+		}
+	}
+	while (static_cast<int>(_atlases.size()) <= chunk.slot / perAtlas) {
+		Image blank = GenImageColor(_atlasSize, _atlasSize, BLANK);
+		_atlases.push_back(LoadTextureFromImage(blank));
+		UnloadImage(blank);
+	}
+	const raylib::Rectangle source = atlasSource(chunk.slot);
+	UpdateTextureRec(_atlases[static_cast<std::size_t>(chunk.slot / perAtlas)],
+					 raylib::Rectangle(std::floor(source.x), std::floor(source.y),
+									   static_cast<float>(_size),
+									   static_cast<float>(_size)),
+					 chunk.pixels.data());
 	return *this;
+}
+
+World::~World() noexcept {
+	for (const Texture2D &atlas : _atlases)
+		if (atlas.id != 0) UnloadTexture(atlas);
 }
 
 static raylib::Color edgeColor(Settings::Edge edge) {
@@ -1312,22 +1348,38 @@ World &World::draw(const Settings::Render &render, raylib::Rectangle view,
 				   raylib::Vector2(0, view.y + view.height), line, axis);
 	}
 	const float size = static_cast<float>(_size);
+	std::vector<Chunk *> visible;
+	std::vector<Chunk *> dirty;
 	for (const auto &[id, chunk] : _chunks) {
 		const raylib::Rectangle area(chunk->chunkX * size, chunk->chunkY * size,
 									 size, size);
 		if (!CheckCollisionRecs(area, view)) continue;
-		if (chunk->count > 0 || chunk->texture.id != 0) {
-			if (chunk->pixelsDirty || chunk->texture.id == 0)
-				refreshPixels(*chunk);
-			DrawTexturePro(chunk->texture, raylib::Rectangle(0, 0, size, size),
-						   area, raylib::Vector2(0, 0), 0.0f, WHITE);
-		}
 		if (render.chunkBorders)
 			DrawRectangleLinesEx(area, 1.0f / zoom,
 								 chunk->awake > 0
 									 ? raylib::Color(80, 220, 120, 120)
 									 : raylib::Color(255, 255, 255, 30));
+		if (chunk->count == 0 && chunk->slot < 0) continue;
+		visible.push_back(chunk.get());
+		if (chunk->pixelsDirty || chunk->slot < 0) dirty.push_back(chunk.get());
 	}
+	{
+		PROFILE_ZONE("colourPixels");
+		const long jobs = static_cast<long>(dirty.size());
+#pragma omp parallel for schedule(dynamic, 1) if (jobs > 1)
+		for (long i = 0; i < jobs; ++i) colourPixels(*dirty[static_cast<std::size_t>(i)]);
+	}
+	for (Chunk *chunk : dirty) uploadPixels(*chunk);
+	// Grouped by atlas: each atlas is one texture, so its chunks batch.
+	std::sort(visible.begin(), visible.end(),
+			  [](const Chunk *a, const Chunk *b) { return a->slot < b->slot; });
+	const int perAtlas = (_atlasSize / _size) * (_atlasSize / _size);
+	for (const Chunk *chunk : visible)
+		DrawTexturePro(_atlases[static_cast<std::size_t>(chunk->slot / perAtlas)],
+					   atlasSource(chunk->slot),
+					   raylib::Rectangle(chunk->chunkX * size, chunk->chunkY * size,
+										 size, size),
+					   raylib::Vector2(0, 0), 0.0f, WHITE);
 	if (render.reactionFlash)
 		for (const Flash &spot : _flashes) {
 			const raylib::Rectangle cell(static_cast<float>(spot.x),
