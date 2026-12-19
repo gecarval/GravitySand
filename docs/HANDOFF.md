@@ -160,12 +160,34 @@ Build
   from rest. Gases aren't part of bodies, so an atmosphere doesn't start
   with its planet's velocity.
 
+## Status at the last handoff (2026-12-19)
+
+- Committed and pushed: Part 2 plan, M7, M8, the stable debug overlay.
+  `make test`, `make test SAN=1` and `make gputest` pass on that commit.
+- Not run yet: `make bench`. It has new rows for the body phase (two bodies
+  at 10k / 100k / 1M, finding bodies every 10 ticks and every tick); put the
+  numbers in the README. The gravity rows now run with body motion off, so
+  they stay comparable with the old table.
+- Not tried in a window: everything listed under Known gaps, plus the
+  overlay width fix.
+- Pushing: SSH to GitHub is refused on this machine; push over HTTPS with
+  `git -c credential.helper='!gh auth git-credential' push
+  https://github.com/gecarval/GravitySand feat/falling-sand-engine`.
+- How the user works: one milestone at a time, a commit and push only when
+  asked, no AI attribution in commits, minimal comments, and when asked to
+  plan, edit the docs only (no builds or experiments).
+
 ## Next steps (pick one)
 
 - Part 2 of `docs/ROADMAP.md` (M7–M14): M7 (compute switches) and M8
-  (bodies attract each other) are done; next is M9 (baseline scenarios), then short-range
-  neighbour forces (repulsion and a weak attraction, per-material values,
-  plus a small `mix` exception table, e.g. oil and water) for liquids and gases on the grid particles.
+  (bodies attract each other) are done. Next is M9 (baseline scenarios),
+  then short-range neighbour forces on the grid particles (M10–M12):
+  repulsion and a weak attraction from per-material values, with a small
+  `mix` table for exceptions such as oil and water. Liquids get a pressure
+  solve (the grid form of the repulsion), which must stay fast: multigrid,
+  warm start, awake liquid only. No second particle pool, and no
+  ParticleLifeCpp attraction table: that project is only a source of code
+  (neighbour-sum loop, GPU scaffolding).
 
 - The manual pass above, fixing what it finds.
 - The GPU falling-sand step (roadmap M5 "later"): only worth it if the whole
