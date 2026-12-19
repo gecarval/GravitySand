@@ -22,6 +22,8 @@
 #include <unordered_map>
 #include <vector>
 
+struct PressureWork;
+
 // A grid of chunks holding one particle per cell. Fixed worlds create all
 // their chunks up front and apply edge rules; Infinite worlds create chunks
 // as particles reach them and free them once they've been empty a while.
@@ -235,6 +237,16 @@ class World : public Object {
 	// (gravity, forces and pressure already integrated): the scan moves it
 	// with no further acceleration. Indexed like the pool; empty when off.
 	std::vector<std::uint8_t>							_pressured;
+	// Predicted velocity (own + gravity and force over the tick) of each
+	// solved liquid particle, and the Gauss-Seidel sweeps of the last solve.
+	std::vector<Force>									_predicted;
+	int													_pressureIterations = 0;
+	// The solve's per-chunk buffers, kept so their memory is reused.
+	std::shared_ptr<PressureWork>						_pressureWork;
+	// Stop when no cell gains or loses more than this volume (cells) per
+	// tick, or after this many red-black iterations.
+	static constexpr float								_pressureTolerance = 1e-6f;
+	static constexpr int								_pressureCap = 40;
 	// Chunk textures live in a few large atlases, so chunks drawn with the
 	// same one batch into one draw call. Freed chunks give their slot back.
 	std::vector<Texture2D>								_atlases;
@@ -487,6 +499,10 @@ class World : public Object {
 	float					getSurfacePotential() const noexcept;
 	const Timings		   &getTimings() const noexcept;
 	const std::vector<Force> &getForces() const noexcept;
+	float					pressureAt(std::int32_t x, std::int32_t y) const;
+	int						getPressureIterations() const noexcept;
+	// Test hook: the force pass and pressure solve alone, no scan.
+	World				   &solvePressureOnly(float dt, const Settings &settings);
 	World				   &setFieldEvaluator(FieldEvaluator *evaluator) noexcept;
 	World				   &setHeatEvaluator(HeatEvaluator *evaluator) noexcept;
 	const ComputeStatus	   &getComputeStatus() const noexcept;

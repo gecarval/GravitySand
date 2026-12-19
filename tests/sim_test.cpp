@@ -636,13 +636,68 @@ static void m11Viscosity() {
 	  run(w, r, 120, "oil + fire"); run(h, r, 10, "hot oil");
 	  printf("oil burns: %zu of %zu oil left after 2 s next to fire; hot oil %zu of %zu left after 10 ticks\n", countOf(w, oil), n, countOf(h, oil), nh);
 	  CHECK(countOf(w, oil) < n, "oil next to fire didn't burn");
-	  CHECK(countOf(h, oil) == 0, "hot oil didn't ignite (%zu left)", countOf(h, oil));
+	  CHECK(countOf(h, oil) == 0, "hot oil didn't ignite (%zu left)", countOf(h, oil)); }
+}
+static void m11Pressure() {
+	MaterialRegistry m;
+	const size_t water = m.find("Water"), sand = m.find("Sand"), stone = m.find("Stone");
+	const auto setup = [](Settings &t, int width, int height) { t.world.preset = 0; t.world.width = width; t.world.height = height; t.fluids.model = 1; t.atmosphere.enabled = false; t.thermal.enabled = false; t.thermal.reactions = false; };
+	Settings s;
+	const float g = s.gravity.uniformStrength, dt = 1.f / 60, rho = m.at(water).getProperties().density;
+	{ // a still pool in a sealed box gets the depth pressure and no velocity
+	  // (centred particles and no cohesion: no M10 force to add to gravity)
+	  MaterialRegistry still; still.edit(water).editProperties().cohesion = 0;
+	  Settings t; setup(t, 40, 32); World w(t.world, still);
+	  for (int y = 12; y < 32; ++y) for (int x = 0; x < 40; ++x) put(w, water, x, y, .5f, .5f);
+	  int first = 0, later = 0;
+	  for (int i = 0; i < 60; ++i) { // blocked particles keep no velocity: the scan isn't run here
+		  for (size_t k = 0; k < w.getParticleCount(); ++k) w.particle(k).velocityX = w.particle(k).velocityY = 0;
+		  w.solvePressureOnly(dt, t); if (i == 0) first = w.getPressureIterations(); if (i == 59) later = w.getPressureIterations(); }
+	  float worst = 0, fastest = 0;
+	  for (int y = 12; y < 32; ++y) for (int x = 0; x < 40; ++x) { const float want = rho * g * (y - 11); worst = std::max(worst, std::fabs(w.pressureAt(x, y) - want) / want); }
+	  for (size_t i = 0; i < w.getParticleCount(); ++i) fastest = std::max(fastest, std::hypot(w.particle(i).velocityX, w.particle(i).velocityY));
+	  printf("pressure pool: p at depth 1 / 10 / 20 = %.1f / %.1f / %.1f (rho g d = %.0f / %.0f / %.0f), worst error %.1f%%, fastest %.4f cells/s (g dt %.3f), sweeps %d then %d\n",
+		  w.pressureAt(20, 12), w.pressureAt(20, 21), w.pressureAt(20, 31), rho * g, rho * g * 10, rho * g * 20, worst * 100, fastest, g * dt, first, later);
+	  CHECK(worst < 0.1f, "pool pressure off by %.1f%%", worst * 100);
+	  CHECK(fastest < 0.1f * g * dt, "still pool moves at %f cells/s", fastest);
+	}
+	{ // the thread count doesn't change the pressures; nothing lost or doubled in 300 ticks
+	  Settings t; setup(t, 200, 160);
+	  std::vector<float> p[2]; unsigned long long h[2]; size_t n = 0, counts[2]; int iterations[2];
+	  for (int k = 0; k < 2; ++k) {
+		  t.time.threads = k ? 4 : 1; World w(t.world, m);
+		  for (int y = 40; y < 160; ++y) for (int x = 0; x < 200; ++x) w.spawn((x * 7 + y * 3) % 31 == 0 ? stone : (x / 30 + y / 30) % 5 == 0 ? sand : water, x, y, false);
+		  for (int y = 10; y < 30; ++y) for (int x = 80; x < 120; ++x) w.spawn(water, x, y, false);
+		  n = w.getParticleCount();
+		  for (int i = 0; i < 5; ++i) w.solvePressureOnly(dt, t);
+		  iterations[k] = w.getPressureIterations();
+		  for (int y = 0; y < 160; ++y) for (int x = 0; x < 200; ++x) p[k].push_back(w.pressureAt(x, y));
+		  run(w, t, 300, "pressure");
+		  counts[k] = w.getParticleCount(); h[k] = hash(w);
+	  }
+	  size_t nonzero = 0; for (float v : p[0]) nonzero += v != 0;
+	  printf("pressure threads: equal=%d (%zu non-zero cells, sweeps %d / %d), after 300 ticks %zu / %zu of %zu, worlds equal=%d\n", p[0] == p[1], nonzero, iterations[0], iterations[1], counts[0], counts[1], n, h[0] == h[1]);
+	  CHECK(p[0] == p[1] && nonzero > 0 && iterations[0] == iterations[1], "pressures differ between 1 and 4 threads");
+	  CHECK(h[0] == h[1], "pressure world differs between 1 and 4 threads");
+	  CHECK(counts[0] == n && counts[1] == n, "particles lost or doubled: %zu %zu of %zu", counts[0], counts[1], n);
+	}
+	{ // cost: a 100k-cell still pool on 4 threads
+	  Settings t; setup(t, 400, 256); t.time.threads = 4; World w(t.world, m);
+	  for (int y = 6; y < 256; ++y) for (int x = 0; x < 400; ++x) w.spawn(water, x, y, false);
+	  float firstMs = 0, total = 0; int sweeps = 0; const int ticks = 20, tail = 10;
+	  for (int i = 0; i < ticks; ++i) {
+		  w.solvePressureOnly(dt, t);
+		  if (i == 0) firstMs = w.getTimings().pressure;
+		  if (i >= ticks - tail) { total += w.getTimings().pressure; sweeps += w.getPressureIterations(); }
+	  }
+	  printf("pressure cost: %zu cells, first tick %.2f ms, last %d ticks %.2f ms and %.1f sweeps each (budget 2 ms)\n", w.getParticleCount(), firstMs, tail, total / tail, sweeps / (float)tail);
 	}
 }
 
 int main() {
 	m10();
 	m11Viscosity();
+	m11Pressure();
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
 	s.world.width = 128; s.world.height = 96; s.world.preset = 0;
