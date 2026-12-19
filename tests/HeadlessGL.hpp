@@ -9,6 +9,7 @@
 #include <EGL/eglext.h>
 
 #include <cstdio>
+#include <cstdlib>
 
 class HeadlessGL {
   private:
@@ -46,7 +47,11 @@ class HeadlessGL {
 			std::printf("headless GL: no GL 4.3 context (0x%x)\n", eglGetError());
 			return;
 		}
-		_ready = gl::load(reinterpret_cast<gl::Loader>(eglGetProcAddress));
+		// GPU_GLSL330=1: compile every shader as the game window does
+		// (#version 330 + ARB extensions), not as 430.
+		const char *legacy = std::getenv("GPU_GLSL330");
+		_ready = gl::load(reinterpret_cast<gl::Loader>(eglGetProcAddress),
+						  legacy != nullptr && legacy[0] == '1');
 		if (!_ready) std::printf("headless GL: compute functions missing\n");
 	}
 	~HeadlessGL() {

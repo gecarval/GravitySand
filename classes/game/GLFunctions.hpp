@@ -51,7 +51,9 @@ using Loader = Proc (*)(const char *name);
 GL_FUNCTIONS(GL_DECLARE_FUNCTION)
 #undef GL_DECLARE_FUNCTION
 
-bool		load(Loader loader) noexcept;
+// `extensionsOnly` takes the GL 3.3 + ARB extensions path even on a 4.3+
+// context, as the game window does (tests use it to compile as 330).
+bool		load(Loader loader, bool extensionsOnly = false) noexcept;
 const char *shaderHeader(GLenum stage) noexcept;
 
 } // namespace gl

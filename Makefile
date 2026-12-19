@@ -129,6 +129,7 @@ GPU_SRC = $(filter-out ./tests/sim_test.cpp,$(TEST_SRC)) \
 gputest:
 	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) -I./tests ./tests/gpu_test.cpp $(GPU_SRC) -o gpu_test $(LIBS) -lEGL
 	./gpu_test
+	GPU_GLSL330=1 ./gpu_test
 
 .PHONY: gputest
 

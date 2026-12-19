@@ -140,7 +140,18 @@ layout(std430, binding = 1) readonly buffer KeyBuffer { uint keys[]; };
 layout(std430, binding = 6) buffer NodeBuffer { Node nodes[]; };
 layout(std430, binding = 7) writeonly buffer LeafParents { int leafParents[]; };
 uniform uint count;
-int clz(uint x) { return x == 0u ? 32 : 31 - findMSB(x); }
+// Leading zeros by binary search: findMSB needs GLSL 4.00 (or
+// ARB_gpu_shader5), and the window's 3.3 context compiles this as 330.
+int clz(uint x) {
+	if (x == 0u) return 32;
+	int n = 0;
+	if ((x & 0xFFFF0000u) == 0u) { n += 16; x <<= 16; }
+	if ((x & 0xFF000000u) == 0u) { n += 8; x <<= 8; }
+	if ((x & 0xF0000000u) == 0u) { n += 4; x <<= 4; }
+	if ((x & 0xC0000000u) == 0u) { n += 2; x <<= 2; }
+	if ((x & 0x80000000u) == 0u) { n += 1; }
+	return n;
+}
 int delta(int i, int j) {
 	if (j < 0 || j >= int(count)) return -1;
 	uint a = keys[i];

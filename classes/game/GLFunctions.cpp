@@ -31,7 +31,7 @@ static bool hasExtension(const char *name) noexcept {
 	return false;
 }
 
-bool load(Loader loader) noexcept {
+bool load(Loader loader, bool extensionsOnly) noexcept {
 	if (loader == nullptr) return false;
 	bool complete = true;
 #define GL_LOAD_FUNCTION(type, name)                                           \
@@ -45,8 +45,9 @@ bool load(Loader loader) noexcept {
 	GLint minor = 0;
 	GetIntegerv(GL_MAJOR_VERSION, &major);
 	GetIntegerv(GL_MINOR_VERSION, &minor);
-	nativeCompute = major > requiredMajor ||
-					(major == requiredMajor && minor >= requiredMinor);
+	nativeCompute = !extensionsOnly &&
+					(major > requiredMajor ||
+					 (major == requiredMajor && minor >= requiredMinor));
 	if (nativeCompute) return true;
 	for (const char *extension : requiredExtensions)
 		if (!hasExtension(extension)) return false;
