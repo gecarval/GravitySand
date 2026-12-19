@@ -155,7 +155,8 @@ GravityField::Sample GravityField::at(double x, double y) const noexcept {
 		// middle must be further away to count as one mass.
 		const float reach =
 			2.0f * node.half * inverseTheta +
-			std::hypot(node.massX - node.centreX, node.massY - node.centreY);
+			std::sqrt((node.massX - node.centreX) * (node.massX - node.centreX) +
+					  (node.massY - node.centreY) * (node.massY - node.centreY));
 		if (leaf || distance2 > reach * reach) {
 			add(dx, dy, node.mass);
 			continue;

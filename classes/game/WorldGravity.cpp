@@ -42,7 +42,9 @@ constexpr float sectorY[8] = {0.0f, diagonal, 1.0f, diagonal,
 
 } // namespace
 
-World &World::aggregateMass(Chunk &chunk, float gasMass) {
+// `mass` and `gas` are per material (gas mass already scaled).
+World &World::aggregateMass(Chunk &chunk, const std::vector<float> &mass,
+							const std::vector<std::uint8_t> &gas) {
 	PROFILE_ZONE("aggregateMass");
 	const std::size_t blocks = static_cast<std::size_t>(_blocks) * _blocks;
 	chunk.blockMass.assign(blocks, 0.0f);
@@ -56,17 +58,14 @@ World &World::aggregateMass(Chunk &chunk, float gasMass) {
 							static_cast<std::size_t>(lx)];
 			if (index < 0) continue;
 			const Particle &particle = _particles[static_cast<std::size_t>(index)];
-			const Substance &substance = _materials.at(particle.material);
-			const bool		 gas = isGasKind(substance);
-			const float		 mass =
-				substance.getProperties().density * (gas ? gasMass : 1.0f);
+			const float		m = mass[particle.material];
 			const std::size_t block =
 				static_cast<std::size_t>(ly / _blockSize) * _blocks +
 				static_cast<std::size_t>(lx / _blockSize);
-			chunk.blockMass[block] += mass;
-			chunk.blockX[block] += mass * (lx + particle.offsetX);
-			chunk.blockY[block] += mass * (ly + particle.offsetY);
-			if (!gas) ++chunk.blockSolid[block];
+			chunk.blockMass[block] += m;
+			chunk.blockX[block] += m * (lx + particle.offsetX);
+			chunk.blockY[block] += m * (ly + particle.offsetY);
+			if (!gas[particle.material]) ++chunk.blockSolid[block];
 		}
 	for (std::size_t block = 0; block < blocks; ++block) {
 		if (chunk.blockMass[block] <= 0.0f) continue;
@@ -86,8 +85,12 @@ World &World::evaluateFields() {
 		const std::uint64_t stagger =
 			static_cast<std::uint64_t>(static_cast<std::uint32_t>(
 				chunk->chunkX * 73856093 ^ chunk->chunkY * 19349663));
-		const bool refresh = (_tick + stagger) % _fieldRefreshTicks == 0;
-		if (chunk->awake > 0 || !chunk->hasField || refresh)
+		// Awake chunks every few ticks, a third of them each tick; quiet
+		// ones every _fieldRefreshTicks. The field changes slowly next to
+		// the cost of a tree walk per block.
+		const std::uint64_t every =
+			chunk->awake > 0 ? _awakeFieldTicks : _fieldRefreshTicks;
+		if (!chunk->hasField || (_tick + stagger) % every == 0)
 			due.push_back(chunk);
 	}
 	// Empty chunks next to awake ones get a field too: particles can cross
@@ -304,9 +307,22 @@ World &World::prepareGravity(const Settings &settings) {
 	_masses.clear();
 	if (gravity.nbody) {
 		const std::vector<Chunk *> chunks = sortedChunks();
+		std::vector<float>		   mass(_materials.size());
+		std::vector<std::uint8_t>  gas(_materials.size());
+		for (std::size_t m = 0; m < mass.size(); ++m) {
+			gas[m] = isGasKind(_materials.at(m));
+			mass[m] = _materials.at(m).getProperties().density *
+					  (gas[m] ? gravity.gasMass : 1.0f);
+		}
+		std::vector<Chunk *> due;
 		for (Chunk *chunk : chunks)
-			if (chunk->awake > 0 || !chunk->hasMass)
-				aggregateMass(*chunk, gravity.gasMass);
+			if (chunk->awake > 0 || !chunk->hasMass) due.push_back(chunk);
+		// Each chunk sums its own cells in order: the result doesn't depend
+		// on the thread count.
+		const long count = static_cast<long>(due.size());
+#pragma omp parallel for schedule(dynamic, 1) if (count > 1)
+		for (long i = 0; i < count; ++i)
+			aggregateMass(*due[static_cast<std::size_t>(i)], mass, gas);
 		const float size = static_cast<float>(_size);
 		for (Chunk *chunk : chunks)
 			for (std::size_t block = 0; block < chunk->blockMass.size(); ++block)

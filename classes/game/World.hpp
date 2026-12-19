@@ -237,6 +237,7 @@ class World : public Object {
 	static constexpr std::size_t _maxFlashes = 8192;
 	static constexpr int		 _blockSize = 4;
 	static constexpr std::uint64_t _fieldRefreshTicks = 30;
+	static constexpr std::uint64_t _awakeFieldTicks = 3;
 	static constexpr float		 _directionSlack = 7.5f;
 	static constexpr std::size_t _gpuMinSamples = 2048;
 	static constexpr std::size_t _gpuMinMasses = 16384;
@@ -322,7 +323,8 @@ class World : public Object {
 	bool			   insertRaw(const Particle &particle);
 	World			  &recordTracked();
 	World			  &prepareGravity(const Settings &settings);
-	World			  &aggregateMass(Chunk &chunk, float gasMass);
+	World			  &aggregateMass(Chunk &chunk, const std::vector<float> &mass,
+									 const std::vector<std::uint8_t> &gas);
 	World			  &evaluateFields();
 	World			  &findSurfacePotential();
 	bool			   blockField(std::int64_t blockX, std::int64_t blockY,
