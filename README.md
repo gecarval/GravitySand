@@ -45,7 +45,12 @@ Every keyboard shortcut can be remapped in `config/settings.json` under
 `"keys"`, e.g. `"undo": "CTRL+Z"`, `"quickSave": "F5"`.
 
 Starting presets (World tab): Empty, Flat ground, Planet (n-body), Hourglass,
-Volcano, Rain.
+Volcano, Rain, Binary (two planets on an orbit).
+
+With n-body gravity (and uniform gravity off), every connected lump of at
+least 50 cells is a body: bodies pull each other as a whole, fall together,
+collide and merge, or orbit, while the sand and water inside each one only
+feel its own gravity (Gravity tab, "Bodies pull each other as a whole").
 
 Heavier materials fall faster through air (Gravity tab, "Air resistance";
 0 is a vacuum where everything falls alike). Stone is rigid by default and

@@ -50,9 +50,31 @@ class World : public Object {
 		bool  hasDown = false;
 	};
 
+	// A connected lump of solids and liquids that moves as a whole under the
+	// pull of the other bodies (M8). Its particles' velocities are relative
+	// to its velocity; `carry` is the movement not yet a whole cell. (x, y)
+	// is integrated from the velocity, so material flowing inside the body
+	// doesn't move it; (measuredX, measuredY) is its particles' centre.
+	struct Body {
+		double		mass = 0.0;
+		double		x = 0.0;
+		double		y = 0.0;
+		double		measuredX = 0.0;
+		double		measuredY = 0.0;
+		float		velocityX = 0.0f;
+		float		velocityY = 0.0f;
+		float		carryX = 0.0f;
+		float		carryY = 0.0f;
+		float		accelerationX = 0.0f;
+		float		accelerationY = 0.0f;
+		std::size_t cells = 0;
+		float		radius = 0.0f;
+	};
+
 	// Milliseconds spent in each phase of the last tick.
 	struct Timings {
 		float gravity = 0.0f;
+		float bodies = 0.0f;
 		float scan = 0.0f;
 		float heat = 0.0f;
 		float reactions = 0.0f;
@@ -76,6 +98,7 @@ class World : public Object {
 		std::string treeReason = "CPU";
 		std::string scanReason = "CPU";
 		std::string reactionsReason = "CPU";
+		std::string bodiesReason = "CPU";
 	};
 
 	// Everything a world file holds. Particles refer to materials by index
@@ -188,6 +211,12 @@ class World : public Object {
 	int													_farLimit;
 	int													_scanThreads;
 	bool												_scanParallel;
+	std::vector<Body>									_bodies;
+	std::vector<std::vector<std::size_t>>				_members;
+	bool												_bodiesLabelled;
+	std::uint64_t										_labelTick;
+	std::size_t											_bodyMinCells;
+	bool												_pendingOrbit;
 
 	static constexpr int   _wakeTicks = 3;
 	static constexpr int   _freeAfterTicks = 600;
@@ -211,6 +240,9 @@ class World : public Object {
 	static constexpr std::size_t _maxUndo = 32;
 	static constexpr std::size_t _maxUndoParticles = 4000000;
 	static constexpr std::size_t _historyLength = 600;
+	static constexpr float		 _impactSpeed = 1.0f;
+	static constexpr int		 _bodyReach = 2;
+	static constexpr std::size_t _maxBodies = 65535;
 
 	// What one chunk's scan writes that isn't in the grid: its own random
 	// stream, counters, the gravity of the particle being stepped, its chunk
@@ -297,6 +329,22 @@ class World : public Object {
 	int				   chooseDown(Particle &particle, float x, float y,
 								  bool remember) const noexcept;
 	World			  &applyGravity(StepContext &local, Particle &particle);
+	World			  &updateBodies(const StepContext &context,
+									const Settings &settings);
+	World			  &labelBodies();
+	World			  &gatherBodies();
+	World			  &pullBodies(const Settings::Gravity &gravity);
+	World			  &moveBodies(const StepContext &context);
+	bool			   shiftBody(std::size_t body, int dx, int dy,
+								 std::vector<std::size_t> &dead);
+	World			  &collideBodies(std::size_t a, std::size_t b);
+	World			  &hitWall(std::size_t body, bool alongX);
+	World			  &impact(std::size_t body, float dx, float dy);
+	World			  &dissolveBodies();
+	World			  &startOrbit(float g);
+	World			  &lift(std::int32_t x, std::int32_t y);
+	World			  &drop(std::size_t index, std::int32_t x, std::int32_t y);
+	bool			   touchesAnything(const Particle &particle) const;
 	World			  &refreshPixels(Chunk &chunk);
 	raylib::Color	   pixelFor(const Chunk &chunk, const Particle &particle) const;
 
@@ -388,6 +436,8 @@ class World : public Object {
 	World				   &setFieldEvaluator(FieldEvaluator *evaluator) noexcept;
 	World				   &setHeatEvaluator(HeatEvaluator *evaluator) noexcept;
 	const ComputeStatus	   &getComputeStatus() const noexcept;
+	const std::vector<Body> &getBodies() const noexcept;
+	const Body			   *bodyOf(const Particle &particle) const noexcept;
 
 	std::string_view className() const noexcept override;
 };

@@ -304,14 +304,20 @@ App &App::applyScenarioGravity() {
 	using P = Settings::Preset;
 	const P preset = _settings.world.getPreset();
 	if (preset == P::Empty || preset == P::FlatGround) return *this;
-	const bool nbody = preset == P::Planet;
-	if (_settings.gravity.nbody == nbody && _settings.gravity.uniform == !nbody)
+	const bool nbody = preset == P::Planet || preset == P::Binary;
+	const bool bodies = preset != P::Binary || _settings.gravity.bodyMotion;
+	if (_settings.gravity.nbody == nbody && _settings.gravity.uniform == !nbody &&
+		bodies)
 		return *this;
 	_settings.setToggle(*_settings.findEntry("gravity", "nbody"), nbody);
 	_settings.setToggle(*_settings.findEntry("gravity", "uniform"), !nbody);
+	if (preset == P::Binary)
+		_settings.setToggle(*_settings.findEntry("gravity", "bodyMotion"), true);
 	_notes.push(Notifications::Level::Info,
-				nbody ? "Planet: n-body gravity on, uniform gravity off"
-					  : "Uniform gravity on, n-body gravity off for this preset");
+				preset == P::Binary
+					? "Binary: n-body gravity and body motion on, uniform off"
+				: nbody ? "Planet: n-body gravity on, uniform gravity off"
+						: "Uniform gravity on, n-body gravity off for this preset");
 	return *this;
 }
 

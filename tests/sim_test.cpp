@@ -241,7 +241,7 @@ static void m4(const MaterialRegistry &m) {
 	  unsigned long long h = hash(w); run(w, t, 200, "weightless");
 	  CHECK(hash(w) == h, "particles moved without gravity"); }
 	{ // two planets with gas between them (a saddle in the potential): it settles instead of oscillating
-	  Settings t; t.world = s.world; t.world.width = 320; t.world.height = 160; t.gravity = s.gravity; t.thermal.reactions = false; World w(t.world, m);
+	  Settings t; t.world = s.world; t.world.width = 320; t.world.height = 160; t.gravity = s.gravity; t.gravity.bodyMotion = false; t.thermal.reactions = false; World w(t.world, m);
 	  for (int y = 0; y < 160; ++y) for (int x = 0; x < 320; ++x) { double a = std::hypot(x + .5 - 90, y + .5 - 80), b = std::hypot(x + .5 - 230, y + .5 - 80); if (a < 25 || b < 25) w.spawn(stone, x, y, false); }
 	  for (int y = 70; y < 90; ++y) for (int x = 150; x < 170; ++x) w.spawn(vapour, x, y, false);
 	  size_t n = w.getParticleCount(); run(w, t, 2400, "saddle");
@@ -253,6 +253,89 @@ static void m4(const MaterialRegistry &m) {
 	  for (World *w : {&a, &b}) for (int x = 60; x < 200; ++x) w->spawn(sand, x, 20, false);
 	  for (int i = 0; i < 300; ++i) { a.step(1.f / 60, s); b.step(1.f / 60, s); }
 	  CHECK(hash(a) == hash(b), "n-body diverged with the same seed"); }
+}
+
+struct Group { double x = 0, y = 0, mass = 0; };
+static Group centreOf(World &w, size_t from, size_t to) {
+	Group g; for (size_t i = from; i < to; ++i) { const Particle &p = w.particle(i); const double m = w.getMaterials().at(p.material).getProperties().density; g.x += m * (p.x + p.offsetX); g.y += m * (p.y + p.offsetY); g.mass += m; }
+	g.x /= g.mass; g.y /= g.mass; return g;
+}
+static void disk(World &w, size_t material, double cx, double cy, double r) {
+	for (int y = int(cy - r - 1); y <= int(cy + r + 1); ++y) for (int x = int(cx - r - 1); x <= int(cx + r + 1); ++x) if (std::hypot(x + .5 - cx, y + .5 - cy) < r) w.spawn(material, x, y, false);
+}
+// Time for two softened point masses starting at rest to close from s0 to s1.
+static double fallTime(double G, double mass, double soft, double s0, double s1) {
+	double s = s0, v = 0, t = 0; const double dt = 1e-4;
+	while (s > s1) { v -= G * mass * s / std::pow(s * s + soft * soft, 1.5) * dt; s += v * dt; t += dt; }
+	return t;
+}
+static void m8(const MaterialRegistry &m) {
+	const size_t sand = m.find("Sand"), stone = m.find("Stone");
+	Settings s; s.world.width = 400; s.world.height = 200; s.world.preset = 0;
+	s.gravity.uniform = false; s.gravity.nbody = true; s.atmosphere.enabled = false; s.thermal.enabled = false; s.thermal.reactions = false;
+	{ // two sand disks fall together in the analytic free-fall time, and the total centre of mass stays put
+	  World w(s.world, m); disk(w, sand, 120, 100, 14); const size_t half = w.getParticleCount(); disk(w, sand, 280, 100, 14); const size_t n = w.getParticleCount();
+	  const Group a0 = centreOf(w, 0, half), b0 = centreOf(w, half, n), all0 = centreOf(w, 0, n);
+	  const double contact = 2 * 14 + 2, expect = fallTime(s.gravity.strength, a0.mass + b0.mass, s.gravity.softening, b0.x - a0.x, contact);
+	  double drift = 0; int touched = -1;
+	  for (int t = 0; t < 3000 && touched < 0; ++t) {
+		  w.step(1.f / 60, s);
+		  const Group a = centreOf(w, 0, half), b = centreOf(w, half, n), all = centreOf(w, 0, n);
+		  drift = std::max(drift, std::hypot(all.x - all0.x, all.y - all0.y));
+		  if (std::hypot(b.x - a.x, b.y - a.y) <= contact) touched = t + 1;
+	  }
+	  const double took = touched / 60.0;
+	  printf("two bodies: contact after %.2f s (analytic %.2f s), centre of mass drift %.2f cells, %zu bodies\n", took, expect, drift, w.getBodies().size());
+	  CHECK(touched > 0 && std::abs(took - expect) < 0.1 * expect, "two bodies didn't fall together in time (%.2f s vs %.2f s)", took, expect);
+	  CHECK(drift < 1.0, "momentum not conserved (centre of mass drifted %.2f cells)", drift);
+	  CHECK(consistent(w, "two bodies"), "two bodies inconsistent"); }
+	{ // a body alone doesn't push itself
+	  World w(s.world, m); disk(w, sand, 200, 100, 20); const size_t n = w.getParticleCount(); const Group c0 = centreOf(w, 0, n);
+	  run(w, s, 2000, "alone"); const Group c = centreOf(w, 0, n);
+	  printf("alone: centre moved %.3f cells in 2000 ticks\n", std::hypot(c.x - c0.x, c.y - c0.y));
+	  CHECK(std::hypot(c.x - c0.x, c.y - c0.y) < 0.5, "a lone body drifted"); }
+	{ // a rigid stone planet and a sand moon pull together
+	  World w(s.world, m); disk(w, stone, 140, 100, 20); const size_t half = w.getParticleCount(); disk(w, sand, 260, 100, 8); const size_t n = w.getParticleCount();
+	  const Group a0 = centreOf(w, 0, half), b0 = centreOf(w, half, n);
+	  const double contact = 20 + 8 + 2, expect = fallTime(s.gravity.strength, a0.mass + b0.mass, s.gravity.softening, b0.x - a0.x, contact);
+	  int touched = -1; double planetMoved = 0;
+	  for (int t = 0; t < 3000 && touched < 0; ++t) { w.step(1.f / 60, s); const Group a = centreOf(w, 0, half), b = centreOf(w, half, n); planetMoved = a.x - a0.x; if (b.x - a.x <= contact) touched = t + 1; }
+	  printf("stone planet and sand moon: contact after %.2f s (analytic %.2f s), planet moved %.2f cells\n", touched / 60.0, expect, planetMoved);
+	  CHECK(touched > 0 && std::abs(touched / 60.0 - expect) < 0.15 * expect && planetMoved > 0.5, "rigid planet and moon didn't pull together"); }
+	{ // a moon with sideways speed orbits and keeps its angular momentum
+	  Settings t; t.world = s.world; t.world.width = 320; t.world.height = 320; t.gravity = s.gravity; t.atmosphere = s.atmosphere; t.thermal = s.thermal;
+	  World w(t.world, m); disk(w, stone, 160, 160, 20); const size_t half = w.getParticleCount(); disk(w, sand, 160, 70, 5); const size_t n = w.getParticleCount();
+	  const Group p0 = centreOf(w, 0, half), q0 = centreOf(w, half, n);
+	  const double r0 = p0.y - q0.y, speed = std::sqrt(t.gravity.strength * (p0.mass + q0.mass) / r0);
+	  for (size_t i = half; i < n; ++i) w.particle(i).velocityX = float(speed * p0.mass / (p0.mass + q0.mass));
+	  for (size_t i = 0; i < half; ++i) w.particle(i).velocityX = float(-speed * q0.mass / (p0.mass + q0.mass));
+	  // From the bodies: the particles only move in whole cells.
+	  auto angular = [&]() { const auto &bodies = w.getBodies(); if (bodies.size() != 2) return 0.0; const World::Body &p = bodies[0].mass > bodies[1].mass ? bodies[0] : bodies[1], &q = &p == &bodies[0] ? bodies[1] : bodies[0];
+		  return (q.x - p.x) * (q.velocityY - p.velocityY) - (q.y - p.y) * (q.velocityX - p.velocityX); };
+	  w.step(1.f / 60, t);
+	  const double l0 = angular(); double nearest = 1e9, farthest = 0, swept = 0, last = std::atan2(q0.y - p0.y, q0.x - p0.x);
+	  for (int k = 0; k < 1200; ++k) { w.step(1.f / 60, t); const Group p = centreOf(w, 0, half), q = centreOf(w, half, n); const double d = std::hypot(q.x - p.x, q.y - p.y); nearest = std::min(nearest, d); farthest = std::max(farthest, d);
+		  double a = std::atan2(q.y - p.y, q.x - p.x), da = a - last; if (da > 3.14159) da -= 6.28318; if (da < -3.14159) da += 6.28318; swept += da; last = a; }
+	  const double l1 = angular();
+	  printf("orbit: distance %.1f..%.1f (start %.1f), swept %.0f deg, angular momentum %.1f -> %.1f\n", nearest, farthest, r0, std::abs(swept) * 57.2958, l0, l1);
+	  CHECK(nearest > 0.7 * r0 && farthest < 1.3 * r0 && std::abs(swept) > 2.0, "moon didn't orbit");
+	  CHECK(std::abs(l1 - l0) < 0.1 * std::abs(l0), "angular momentum not kept"); }
+	{ // body motion is the same with 1 and 4 threads
+	  unsigned long long h[2]; for (int k = 0; k < 2; ++k) { Settings t; t.world = s.world; t.gravity = s.gravity; t.time.threads = k ? 4 : 1; World w(t.world, m); disk(w, sand, 120, 100, 14); disk(w, sand, 280, 100, 14); for (int i = 0; i < 300; ++i) w.step(1.f / 60, t); h[k] = hash(w); }
+	  CHECK(h[0] == h[1], "body motion changed with the thread count"); }
+	{ // the Binary preset starts on a circular orbit and stays on it
+	  Settings t; t.world.preset = 6; t.gravity.nbody = true; t.gravity.uniform = false; t.thermal.reactions = false;
+	  World w(t.world, m);
+	  w.step(1.f / 60, t);
+	  auto apart = [&w]() { const auto &b = w.getBodies(); return b.size() >= 2 ? std::hypot(b[1].x - b[0].x, b[1].y - b[0].y) : 0.0; };
+	  const double d0 = apart(); double lo = d0, hi = d0;
+	  for (int k = 0; k < 900; ++k) { w.step(1.f / 60, t); lo = std::min(lo, apart()); hi = std::max(hi, apart()); }
+	  printf("binary: %zu bodies, distance %.1f, stayed %.1f..%.1f\n", w.getBodies().size(), d0, lo, hi);
+	  CHECK(w.getBodies().size() >= 2 && d0 > 50 && lo > 0.95 * d0 && hi < 1.05 * d0, "binary preset not on an orbit"); }
+	{ // body motion off: the old behaviour (distant lumps stay apart)
+	  Settings t; t.world = s.world; t.gravity = s.gravity; t.gravity.bodyMotion = false; World w(t.world, m); disk(w, sand, 120, 100, 14); const size_t half = w.getParticleCount(); disk(w, sand, 280, 100, 14);
+	  const Group a0 = centreOf(w, 0, half); run(w, t, 300, "bodies off"); const Group a = centreOf(w, 0, half);
+	  CHECK(w.getBodies().empty() && std::abs(a.x - a0.x) < 0.5, "body motion off still moved bodies"); }
 }
 
 #include <filesystem>
@@ -335,10 +418,11 @@ static void m6(const MaterialRegistry &m) {
 	  w.erase(3, 50); CHECK(w.getTracked() == nullptr, "tracked particle removed but still tracked");
 	  CHECK(!w.track(70, 70) && w.getTracked() == nullptr, "tracking an empty cell"); }
 	{ // every preset builds and runs, Fixed and Infinite
-	  const char *names[] = {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain"};
-	  for (size_t preset = 0; preset < 6; ++preset)
+	  const char *names[] = {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain", "Binary"};
+	  for (size_t preset = 0; preset < 7; ++preset)
 		  for (size_t mode = 0; mode < 2; ++mode) {
-			  Settings t; t.world.preset = preset; t.world.mode = mode; t.gravity.nbody = preset == 2; t.gravity.uniform = preset != 2;
+			  const bool nbody = preset == 2 || preset == 6;
+			  Settings t; t.world.preset = preset; t.world.mode = mode; t.gravity.nbody = nbody; t.gravity.uniform = !nbody;
 			  World w(t.world, m, &table);
 			  const size_t n = w.getParticleCount();
 			  run(w, t, 240, names[preset]);
@@ -481,6 +565,7 @@ int main() {
 	m3(m);
 	m4(m);
 	m6(m);
+	m8(m);
 	{ // M7: the old single switch migrates to every simulation it drove, once
 	  Settings t;
 	  Settings::LoadResult r = t.loadText(R"({"debug": {"overlay": false, "compute": "GPU", "compareCompute": true}})");

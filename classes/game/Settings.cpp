@@ -55,6 +55,10 @@ Settings::Compute Settings::ComputeModes::getReactions() const noexcept {
 	return static_cast<Compute>(reactions);
 }
 
+Settings::Compute Settings::ComputeModes::getBodies() const noexcept {
+	return static_cast<Compute>(bodies);
+}
+
 int Settings::World::getChunkCells() const noexcept {
 	return chunkSizes[std::min(chunkSize, std::size(chunkSizes) - 1)];
 }
@@ -111,7 +115,8 @@ Settings::Settings() {
 		.visible = isInfinite;
 	number(worldSection, "seed", "Seed", world.seed, 0, 9999999, 1);
 	choice(worldSection, "preset", "Starting preset", world.preset,
-		   {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain"});
+		   {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain",
+			"Binary"});
 	number(worldSection, "maxParticles", "Particle limit", world.maxParticles,
 		   10000, 4000000, 10000);
 
@@ -141,6 +146,17 @@ Settings::Settings() {
 	number(gravitySection, "gasMass", "Gas mass (0 = gases weigh nothing)",
 		   gravity.gasMass, 0, 1, 0.01f)
 		.visible = hasNbody;
+	toggle(gravitySection, "bodyMotion",
+		   "Bodies pull each other as a whole (n-body, no uniform)",
+		   gravity.bodyMotion)
+		.visible = hasNbody;
+	const auto hasBodies = [this] { return gravity.nbody && gravity.bodyMotion; };
+	number(gravitySection, "bodyInterval", "Find bodies every (ticks)",
+		   gravity.bodyInterval, 1, 120, 1)
+		.visible = hasBodies;
+	number(gravitySection, "bodyMinCells", "Smallest body (cells)",
+		   gravity.bodyMinCells, 4, 4096, 1)
+		.visible = hasBodies;
 	number(gravitySection, "minimum",
 		   "Weakest pull that still means down (cells/s2)", gravity.minimum,
 		   0, 50, 0.1f);
@@ -187,7 +203,8 @@ Settings::Settings() {
 
 	Section &renderSection = addSection("render", "Render");
 	choice(renderSection, "mode", "Colour by", render.mode,
-		   {"Material", "Temperature", "Velocity", "Density", "Sleeping"});
+		   {"Material", "Temperature", "Velocity", "Density", "Sleeping",
+			"Body"});
 	number(renderSection, "fpsLimit", "FPS limit (0 = none)", render.fpsLimit,
 		   0, 360, 1);
 	number(renderSection, "uiScale", "UI scale", render.uiScale, 0.75f, 3,
@@ -204,6 +221,8 @@ Settings::Settings() {
 		   render.showField);
 	toggle(renderSection, "showBands", "Gravity: height contours and bands",
 		   render.showBands);
+	toggle(renderSection, "showBodies", "Gravity: bodies (extent, velocity)",
+		   render.showBodies);
 
 	Section &brushSection = addSection("brush", "Brush");
 	choice(brushSection, "tool", "Tool (H heat, C cool, I inspect, 1-0 paint)",
@@ -228,6 +247,8 @@ Settings::Settings() {
 		   compute.scan, paths);
 	choice(computeSection, "reactions", "Reactions (no GPU path yet)",
 		   compute.reactions, paths);
+	choice(computeSection, "bodies", "Body motion (no GPU path yet)",
+		   compute.bodies, paths);
 	toggle(computeSection, "compareGravity",
 		   "Compare gravity on CPU and GPU every tick (slow)",
 		   compute.compareGravity);

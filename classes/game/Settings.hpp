@@ -23,7 +23,8 @@ class Settings : public Object {
 		Planet,
 		Hourglass,
 		Volcano,
-		Rain
+		Rain,
+		Binary
 	};
 
 	struct Time {
@@ -69,6 +70,9 @@ class Settings : public Object {
 		float minimum = 2.0f;
 		float gasMass = 0.0f;
 		float attractorMass = 20000.0f;
+		bool  bodyMotion = true;
+		float bodyInterval = 10.0f;
+		float bodyMinCells = 50.0f;
 	};
 
 	struct Atmosphere {
@@ -94,7 +98,8 @@ class Settings : public Object {
 		Temperature,
 		Velocity,
 		Density,
-		Sleeping
+		Sleeping,
+		Body
 	};
 
 	struct Render {
@@ -108,6 +113,7 @@ class Settings : public Object {
 		bool  showMassCentres = false;
 		bool  showField = false;
 		bool  showBands = false;
+		bool  showBodies = false;
 	};
 
 	enum class BrushShape : std::size_t { Circle, Square };
@@ -135,6 +141,7 @@ class Settings : public Object {
 		std::size_t heat = 0;
 		std::size_t scan = 0;
 		std::size_t reactions = 0;
+		std::size_t bodies = 0;
 		bool		compareGravity = false;
 		bool		compareHeat = false;
 
@@ -143,6 +150,7 @@ class Settings : public Object {
 		Compute getHeat() const noexcept;
 		Compute getScan() const noexcept;
 		Compute getReactions() const noexcept;
+		Compute getBodies() const noexcept;
 	};
 
 	struct Debug {

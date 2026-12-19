@@ -119,6 +119,13 @@ const Hud &Hud::drawInspector(const Frame &frame) const {
 	};
 	if (material.hasLifetime())
 		lines.push_back(TextFormat("Life %.2f s", particle->life));
+	if (const World::Body *body = frame.world.bodyOf(*particle))
+		lines.push_back(TextFormat("Body #%u: %zu cells, moving (%.1f, %.1f)",
+								   static_cast<unsigned>(particle->body),
+								   body->cells, body->velocityX,
+								   body->velocityY));
+	else if (frame.settings.gravity.nbody && frame.settings.gravity.bodyMotion)
+		lines.push_back("Loose (not part of a body)");
 	constexpr float width = 300.0f;
 	constexpr float graphHeight = 70.0f;
 	const float		lineHeight = _fontSize + _lineGap;
@@ -188,6 +195,12 @@ std::vector<std::string> Hud::computeLines(const Frame &frame) const {
 	lines.push_back(TextFormat("Reactions: %s, %.2f ms",
 							   status.reactionsReason.c_str(),
 							   timings.reactions));
+	const std::vector<World::Body> &bodies = frame.world.getBodies();
+	std::size_t						largest = 0;
+	for (const World::Body &body : bodies) largest = std::max(largest, body.cells);
+	lines.push_back(TextFormat("Bodies: %zu (largest %zu cells), %s, %.2f ms",
+							   bodies.size(), largest,
+							   status.bodiesReason.c_str(), timings.bodies));
 	return lines;
 }
 
@@ -266,10 +279,11 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 			: std::string("Temperatures OK"),
 		world,
 		TextFormat("Seed %d", static_cast<int>(config.seed)),
-		TextFormat("Tick %.2f ms: gravity %.2f scan %.2f heat %.2f "
+		TextFormat("Tick %.2f ms: gravity %.2f bodies %.2f scan %.2f heat %.2f "
 				   "reactions %.2f settle %.2f",
 				   frame.world.getTimings().total,
 				   frame.world.getTimings().gravity,
+				   frame.world.getTimings().bodies,
 				   frame.world.getTimings().scan, frame.world.getTimings().heat,
 				   frame.world.getTimings().reactions,
 				   frame.world.getTimings().settle),
@@ -401,6 +415,9 @@ const Hud &Hud::drawLegend(const Frame &frame) const {
 	case Settings::RenderMode::Sleeping:
 		title = "Green: awake   Dark: asleep";
 		break;
+	case Settings::RenderMode::Body:
+		title = "A colour per body   Dark: loose";
+		break;
 	case Settings::RenderMode::Material:
 		break;
 	}
@@ -413,7 +430,9 @@ const Hud &Hud::drawLegend(const Frame &frame) const {
 	DrawRectangleRec(box, panelColor);
 	DrawText(title, static_cast<int>(box.x + _margin),
 			 static_cast<int>(box.y + 6), _fontSize, textColor);
-	if (mode == Settings::RenderMode::Sleeping) return *this;
+	if (mode == Settings::RenderMode::Sleeping ||
+		mode == Settings::RenderMode::Body)
+		return *this;
 	const float barY = box.y + 26.0f;
 	for (int i = 0; i < static_cast<int>(width); ++i)
 		DrawRectangle(static_cast<int>(box.x + _margin) + i,

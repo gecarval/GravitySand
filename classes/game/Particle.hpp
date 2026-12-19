@@ -19,6 +19,9 @@ struct Particle {
 	std::uint8_t  state;
 	std::uint8_t  shade;
 	std::uint8_t  still;
+	// 1 + index into World's bodies, 0 for a loose particle. Its velocity
+	// is relative to its body's.
+	std::uint16_t body;
 
 	static constexpr std::uint8_t parityBit = 1u << 0;
 	static constexpr std::uint8_t flowBit = 1u << 1;

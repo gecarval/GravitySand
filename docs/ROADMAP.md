@@ -739,66 +739,82 @@ run the chosen paths and report them.
 - The scan and reactions switches only report for now; they become real
   when a GPU path exists.
 
-## M8: N-body bodies attract each other
+## M8: N-body bodies attract each other ✅
 
-Goal: two separate lumps of matter in an n-body world fall toward each
-other, collide and merge, or orbit. The CA rules inside each body keep
-working.
+**Done**
+- [x] Bodies (`classes/game/WorldBodies.cpp`): every `bodyInterval` ticks
+      (default 10) the solids and liquids are grouped into connected lumps,
+      cell by cell, with cells up to 2 apart counting as connected. Lumps of
+      at least `bodyMinCells` (default 50) become bodies; smaller ones (dust,
+      drops, a falling stream) stay loose and move as before. A particle's
+      body is `Particle::body` (1 + index, 0 = loose), in what used to be
+      padding, so `Particle` is still 40 bytes.
+- [x] A body's velocity comes only from the other bodies' centres of mass
+      and the attractors (direct sum, same softening as the tree, each pair
+      summed once both ways, so momentum is exact). Two bodies that reach
+      into each other (centres closer than the sum of their extents: a ring
+      around a planet, lumps touching) skip the pair, and their grains feel
+      each other through the field instead.
+- [x] `localGravity` takes the body's acceleration off its grains, so the
+      falling-sand rules only see the body's own gravity. Particle
+      velocities inside a body are relative to the body.
+- [x] Motion: semi-implicit Euler on the body's velocity; when the carried
+      movement reaches a cell, the whole body shifts one cell. The shift
+      keeps `still` (sleeping grains stay asleep), marks the chunks changed
+      so their block masses are summed again, and moves gas and loose
+      particles in the way to the cells the body leaves on the same row or
+      column. Off a Void edge, grains are removed.
+- [x] The body's position is integrated from its velocity, not measured from
+      its particles: water sloshing inside a planet moved the measured centre
+      and drained the orbit (13% of its energy in 15 s). A relabel moves the
+      position only by the change in members.
+- [x] Relabelling carries momentum over: a new body takes the mass-weighted
+      velocity of the bodies and loose particles it is made of, and the
+      identity (carried movement, position) of the old body that gave it the
+      most mass. Particles that change frame get their velocity adjusted;
+      the ones that hit something wake.
+- [x] Contact: another body in the way is a perfectly inelastic collision
+      (both take the common velocity, each body's particles get what it
+      lost, so the impact crumbles through the falling-sand rules; the next
+      labelling merges them). A wall stops the body the same way.
+- [x] Loose grains: a speed under `_restSpeed` is only zeroed for a particle
+      that touches something, so a grain alone in space builds up speed from
+      a weak pull.
+- [x] Rigid solids join bodies like everything else.
+- [x] `despawnFar` measures from the nearest body's centre.
+- [x] Off when n-body is off, when "Bodies pull each other as a whole" is
+      off, or when uniform gravity is on; turning it off hands each particle
+      its body's velocity.
 
-**Approach: body motion on top of the CA.** Each connected lump of solids
-and liquids is a *body* with a centre of mass, a mass and a velocity that
-persists between ticks. A body's velocity comes only from the *other*
-bodies and the attractors. When its sub-cell displacement adds up to a whole
-cell, the whole body shifts one cell. That is a change of frame, so grains
-asleep inside the body stay asleep. The far pull is taken *off* each grain,
-so the CA only sees the body's own gravity and keeps working as it does
-now.
+**UI/UX**: Gravity tab: "Bodies pull each other as a whole", "Find bodies
+every (ticks)", "Smallest body (cells)". Compute tab: "Body motion" row (CPU
+only). Render tab: "Colour by: Body" (a colour per body, loose particles
+dark) and "Gravity: bodies" (extent ring, centre, velocity arrow). Overlay:
+bodies, largest body, reason and ms, and a bodies column in the tick
+breakdown. Inspector: the particle's body and its velocity, or "Loose".
+New preset "Binary": two planets put on a circular orbit by the first
+labelling (it turns n-body and body motion on).
 
-Tasks
-- [ ] Regression tests first (fail today):
-      - Two sand disks in an empty n-body world close their gap within 10%
-        of the analytic free-fall time `π/2 · √(d³ / (2G(M₁+M₂)))`.
-      - Total momentum Σ m·v stays near zero throughout.
-      - A single body alone doesn't drift: its centre moves less than half a
-        cell in 2000 ticks.
-      - A stone planet (rigid) and a sand moon pull together.
-      - A moon given a sideways velocity stays bound, and its angular
-        momentum holds within a few %.
-- [ ] Body labelling at block resolution (4×4, reusing the block masses):
-      union-find over occupied blocks, merging only within a chunk and
-      across chunk seams. Rerun every N ticks (setting) or when a chunk
-      changes a lot. Match new labels to old bodies by the largest shared
-      mass, so velocities carry over; bodies that merge add their momenta,
-      bodies that split each keep the parent's velocity.
-- [ ] Pull between bodies: a direct sum over the bodies' centres of mass
-      (O(B²), B is small), plus the attractors. Two bodies closer than
-      their radii use the block field instead. Don't use the mean of the
-      Barnes–Hut field over a body: the tree's 1–5% error on the body's own
-      gravity would be bigger than the far pull and push the body by itself.
-- [ ] Per-grain field: subtract the body's acceleration (`applyGravity`
-      reads it from the body), so the CA only sees the body's own gravity.
-- [ ] Translation: semi-implicit Euler on the body's velocity, with a
-      sub-cell accumulator. On a whole cell, lift the body's particles and
-      write them back shifted, walking from the leading edge. Keep `still`,
-      move the `_tracked` index, and mark the chunks dirty. Grains off the
-      edge of a Fixed world follow the edge rule.
-- [ ] Contact: when a shifted cell is taken by another body, the collision
-      is inelastic (the bodies merge, momentum is kept). The grains on the
-      contact face get the relative velocity as their own velocity and wake
-      up, so the impact crumbles and splashes through the normal rules.
-- [ ] Loose grains (orbiting dust): apply `_restSpeed` only to a grain that
-      is resting on something along its gravity, so a free grain builds up
-      speed from a weak pull.
-- [ ] Rigid solids join bodies like everything else (they move with their
-      body but never on their own).
-- [ ] `despawnFar`: measure from the nearest body's centre, not the global
-      centre of mass.
-- [ ] Determinism: labelling and translation in sorted chunk order; the
-      1 vs 4 threads test covers a two-body world.
-- [ ] UI: "Body motion" toggle and relabel interval in the Gravity tab; a
-      body overlay (centres, velocity arrows, label colours); body count and
-      body ms in the overlay; the inspector shows the particle's body; a
-      "Binary" preset (two planets, optional orbital velocity).
+**Edge cases handled** (headless tests, ASan/UBSan): two sand disks close
+their gap in the analytic free-fall time (17.32 s vs 17.25 s) and the total
+centre of mass moves 0.02 cells; a lone body moves 0.007 cells in 2000
+ticks; a rigid stone planet and a sand moon pull together (8.28 s vs 8.23
+s); a moon on a circular orbit keeps its distance within 2% and its angular
+momentum exactly over 217°; the Binary preset (with oceans) keeps its
+distance within 0.3% over 15 s; 1 and 4 threads give the same world; body
+motion off keeps the old behaviour; the M4 planet test (a loose ring falling
+onto the core) still settles; the two-planet saddle test runs with body
+motion off, since it tests the gas.
+
+**Notes**
+- Labelling is cell by cell, not at block resolution as planned: blocks
+  merged lumps that were up to 7 cells apart.
+- Gases are never part of a body. An atmosphere around a moving planet
+  doesn't start with the planet's velocity; it is pulled along by the
+  field.
+- Body velocities are not in world files yet (M14): after a load, bodies
+  start from rest.
+- In a Wrap world a body crossing the edge has a split centre of mass.
 
 ## M9: Baseline scenarios
 

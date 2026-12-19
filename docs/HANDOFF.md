@@ -51,6 +51,9 @@ milliseconds of each phase; the overlay (F3) shows them.
   `FieldEvaluator::evaluateMasses`), field evaluation per block with the
   Auto / CPU / GPU choice and compare mode, `localGravity`, attractors,
   gravity overlays.
+- `WorldBodies.cpp`: body motion (M8): labelling (`labelBodies`), members
+  and centres (`gatherBodies`), pull between bodies (`pullBodies`), whole-
+  body shifts (`moveBodies`, `shiftBody`), collisions, the Binary orbit.
 - `WorldIO.cpp`: `.gsnd` files (`save`, `readFile`, `restore`), stroke undo,
   particle tracking for the inspector.
 - `Substance` → `Solid` / `Liquid` / `Gas`: per-material rules (named so
@@ -80,6 +83,19 @@ Simulation
 - Substances read `context.height`; never recompute height from position
   (only right under uniform gravity). Height is Δφ / √(g · g_surface).
 - Uniform-only gravity keeps its global fast path (`_fieldMode` false).
+
+Bodies (M8)
+- A particle's velocity inside a body is relative to the body. Anything
+  that moves a particle out of or into a body must convert it (see
+  `labelBodies`, `gatherBodies`, `dissolveBodies`).
+- A body's position is integrated, not measured: measuring it every tick
+  let water sloshing inside a planet drain its orbit.
+- Loose particles touching a body are in the wrong frame and lose
+  momentum when the falling-sand rules stop them; cells up to
+  `_bodyReach` apart therefore count as connected.
+- Bodies reaching into each other must not pull as points (a ring around
+  a planet blew apart).
+- `insertRaw` clears `Particle::body` (undo, file loads).
 
 Determinism and threads
 - The thread count must never change a result (`make test` checks 1 vs 4
@@ -129,7 +145,8 @@ Build
 
 - Nothing added since M3 has run in a real window: the heat / cool /
   inspect tools, Heat, Reactions and Gravity tabs, attractor menu, gravity
-  overlays, Compute setting, F1 help, inspector panel and follow, save /
+  overlays, Compute tab, body overlay and "Colour by: Body", the Binary
+  preset, F1 help, inspector panel and follow, save /
   load menus, drag and drop, and the GPU path on raylib's GL 3.3 context
   (only the headless 4.3 context ran the shaders). A manual pass with
   `make run` is the most useful next step.
@@ -139,12 +156,14 @@ Build
   (cached block fields are re-evaluated). Uniform worlds replay exactly.
 - A world file with another format version is refused, but no test covers
   it.
+- Body velocities aren't saved (M14): a loaded n-body world's bodies start
+  from rest. Gases aren't part of bodies, so an atmosphere doesn't start
+  with its planet's velocity.
 
 ## Next steps (pick one)
 
-- Part 2 of `docs/ROADMAP.md` (M7–M14): M7 (a compute switch per
-  simulation) is done; next is M8 (n-body bodies don't attract each other;
-  the causes are listed there), then short-range
+- Part 2 of `docs/ROADMAP.md` (M7–M14): M7 (compute switches) and M8
+  (bodies attract each other) are done; next is M9 (baseline scenarios), then short-range
   neighbour forces (repulsion and a weak attraction, per-material values,
   plus a small `mix` exception table, e.g. oil and water) for liquids and gases on the grid particles.
 

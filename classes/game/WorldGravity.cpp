@@ -462,7 +462,14 @@ World::LocalGravity World::localGravity(Particle &particle, bool remember) {
 		local.height = x * local.upX + y * local.upY - _ground;
 		return local;
 	}
-	LocalGravity local = gravityFrom(sampleField(x, y), x, y);
+	GravityField::Sample sample = sampleField(x, y);
+	// A body's grains feel only its own gravity: the pull of the other
+	// bodies moves the body as a whole.
+	if (const Body *body = bodyOf(particle)) {
+		sample.x -= body->accelerationX;
+		sample.y -= body->accelerationY;
+	}
+	LocalGravity local = gravityFrom(sample, x, y);
 	if (local.hasDown) local.down = chooseDown(particle, local.x, local.y, remember);
 	return local;
 }
@@ -571,6 +578,21 @@ const World &World::drawGravity(const Settings &settings,
 											originY + node.massY),
 							std::max(2.0f, std::sqrt(pixels) * 0.3f) / zoom,
 							raylib::Color(255, 220, 80, 200));
+		}
+	if (render.showBodies)
+		for (std::size_t b = 0; b < _bodies.size(); ++b) {
+			const Body &body = _bodies[b];
+			if (body.mass <= 0.0) continue;
+			const raylib::Vector2 at(static_cast<float>(body.x),
+									 static_cast<float>(body.y));
+			const raylib::Color colour(
+				ColorFromHSV(std::fmod((b + 1) * 137.508f, 360.0f), 0.65f, 0.95f));
+			DrawRing(at, body.radius - line, body.radius, 0.0f, 360.0f, 64,
+					 colour);
+			DrawCircleV(at, 3.0f / zoom, colour);
+			DrawLineEx(at,
+					   raylib::Vector2(at.x + body.velocityX, at.y + body.velocityY),
+					   2.0f * line, colour);
 		}
 	if (!render.showField && !render.showBands) return *this;
 

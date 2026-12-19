@@ -28,6 +28,7 @@ static Result measure(std::size_t target, Settings::Compute mode, GpuGravity *gp
 	s.world.maxParticles = 4000000;
 	s.gravity.uniform = false;
 	s.gravity.nbody = true;
+	s.gravity.bodyMotion = false;
 	s.thermal.enabled = false;
 	s.thermal.reactions = false;
 	s.compute.gravityField = s.compute.gravityTree = s.compute.heat = static_cast<std::size_t>(mode);
@@ -60,6 +61,38 @@ static Result measure(std::size_t target, Settings::Compute mode, GpuGravity *gp
 	r.particles = w.getParticleCount();
 	r.gpu = w.getComputeStatus().usedGpu;
 	return r;
+}
+
+// Body motion only: two disc planets of N particles in all, falling toward
+// each other. Average milliseconds of the body phase per tick, finding the
+// bodies every `interval` ticks.
+static double bodiesOnly(std::size_t target, int interval) {
+	MaterialRegistry m;
+	Settings		 s;
+	const double	 radius = std::sqrt(static_cast<double>(target) / 2.0 / 3.14159265);
+	const int		 height = static_cast<int>(std::ceil(radius * 2 + 64)) / 64 * 64 + 64;
+	s.world.width = static_cast<float>(height * 3);
+	s.world.height = static_cast<float>(height);
+	s.world.preset = 0;
+	s.world.maxParticles = 4000000;
+	s.gravity.uniform = false;
+	s.gravity.nbody = true;
+	s.gravity.bodyInterval = static_cast<float>(interval);
+	s.thermal.enabled = false;
+	s.thermal.reactions = false;
+	World w(s.world, m);
+	const std::size_t sand = m.find("Sand");
+	for (const double cx : {height * 0.75, height * 2.25})
+		for (int y = 0; y < height; ++y)
+			for (int x = static_cast<int>(cx - radius - 1); x <= static_cast<int>(cx + radius + 1); ++x)
+				if (std::hypot(x + 0.5 - cx, y + 0.5 - height / 2.0) < radius) w.spawn(sand, x, y, false);
+	constexpr int warmup = 3, ticks = 20;
+	double		  total = 0.0;
+	for (int t = 0; t < warmup + ticks; ++t) {
+		w.step(1.f / 60, s);
+		if (t >= warmup) total += w.getTimings().bodies;
+	}
+	return total / ticks;
 }
 
 // Heat only: a packed square of stone and water with hot spots, every
@@ -118,6 +151,12 @@ int main() {
 					value(onGpu.field).c_str(), cpu.gravity,
 					value(onGpu.gravity).c_str(), cpu.tick,
 					value(onGpu.tick).c_str(), single.tick);
+		std::fflush(stdout);
+	}
+	std::printf("\n| Particles (two bodies) | Body phase, finding bodies every 10 ticks (ms) | Every tick (ms) |\n");
+	std::printf("|---:|---:|---:|\n");
+	for (std::size_t n : {10000u, 100000u, 1000000u}) {
+		std::printf("| %zu | %.2f | %.2f |\n", n, bodiesOnly(n, 10), bodiesOnly(n, 1));
 		std::fflush(stdout);
 	}
 	std::unique_ptr<GpuHeat> heat;

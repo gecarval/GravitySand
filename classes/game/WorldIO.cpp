@@ -226,6 +226,7 @@ bool World::insertRaw(const Particle &particle) {
 	if (resolve(particle.x, particle.y).cell != Cell::Free) return false;
 	if (chunkAt(particle.x, particle.y, true) == nullptr) return false;
 	_particles.push_back(particle);
+	_particles.back().body = 0;
 	place(_particles.size() - 1, particle.x, particle.y);
 	return true;
 }

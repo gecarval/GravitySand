@@ -50,7 +50,8 @@ World::World(const Settings::World &config, const MaterialRegistry &materials,
 	  _computeModes(), _gpuTree(false), _cpuTreeBuilt(false),
 	  _treeOriginX(0.0), _treeOriginY(0.0),
 	  _recording(false), _tracked(npos), _farLimit(1 << 20), _scanThreads(1),
-	  _scanParallel(false) {
+	  _scanParallel(false), _bodiesLabelled(false), _labelTick(0),
+	  _bodyMinCells(50), _pendingOrbit(false) {
 	_generation = nextGeneration();
 	_particles.reserve(_capacity);
 	_isWater.assign(_materials.size(), 0);
@@ -381,8 +382,17 @@ bool World::travel(std::size_t index, const StepContext &context,
 			if (move == Move::Blocked) stepY = 0.0f;
 		}
 	}
-	if (std::abs(particle.velocityX) < _restSpeed) particle.velocityX = 0.0f;
-	if (std::abs(particle.velocityY) < _restSpeed) particle.velocityY = 0.0f;
+	// A tiny speed is noise for a particle that touches something, but a
+	// grain alone in space must keep it, or a weak far pull never adds up.
+	const bool slow = (particle.velocityX != 0.0f &&
+					   std::abs(particle.velocityX) < _restSpeed) ||
+					  (particle.velocityY != 0.0f &&
+					   std::abs(particle.velocityY) < _restSpeed);
+	if (slow && (properties.kind == Substance::Kind::Gas ||
+				 touchesAnything(particle))) {
+		if (std::abs(particle.velocityX) < _restSpeed) particle.velocityX = 0.0f;
+		if (std::abs(particle.velocityY) < _restSpeed) particle.velocityY = 0.0f;
+	}
 	if (particle.velocityX != 0.0f || particle.velocityY != 0.0f) {
 		findChunk(particle.x >> _shift, particle.y >> _shift)->active = true;
 		particle.still = 0;
@@ -567,6 +577,21 @@ World &World::spawnPreset() {
 		fillDisk(water, centre, radius * 1.25f, radius * 1.32f);
 		break;
 	}
+	case Settings::Preset::Binary: {
+		// Two planets; the first labelling sets them on a circular orbit.
+		const float radius = std::min(area.width, area.height) * 0.12f;
+		for (const float side : {-1.0f, 1.0f}) {
+			const raylib::Vector2 centre(centreX + side * area.width * 0.15f,
+										 area.y + area.height / 2);
+			const float scale = side < 0.0f ? 1.0f : 0.7f;
+			fillDisk(stone, centre, 0.0f, radius * scale);
+			fillDisk(sand, centre, radius * scale, radius * scale * 1.25f);
+			fillDisk(water, centre, radius * scale * 1.25f,
+					 radius * scale * 1.32f);
+		}
+		_pendingOrbit = true;
+		break;
+	}
 	case Settings::Preset::Hourglass: {
 		// Two glass cones meeting at a two-cell neck, sand in the top one.
 		const float top = area.y + area.height * 0.08f;
@@ -658,6 +683,7 @@ StepContext World::contextFor(float dt, const Settings &settings) {
 	_computeModes = settings.compute;
 	_compute.scanReason = cpuOnlyReason(_computeModes.getScan());
 	_compute.reactionsReason = cpuOnlyReason(_computeModes.getReactions());
+	_compute.bodiesReason = cpuOnlyReason(_computeModes.getBodies());
 	_uniformOn = gravity.uniform && gravity.uniformStrength > 0.0f;
 	_uniformX = 0.0f;
 	_uniformY = 0.0f;
@@ -999,6 +1025,9 @@ World &World::step(float dt, const Settings &settings) {
 	const StepContext		context = contextFor(dt, settings);
 	_timings.gravity = since(phase);
 	phase = Clock::now();
+	updateBodies(context, settings);
+	_timings.bodies = since(phase);
+	phase = Clock::now();
 	scanAll(context, settings);
 	_timings.scan = since(phase);
 	phase = Clock::now();
@@ -1040,14 +1069,20 @@ World &World::despawnFar() {
 		sumY += particle.y;
 	}
 	const double count = static_cast<double>(_particles.size());
-	const double centreX = sumX / count;
-	const double centreY = sumY / count;
+	std::vector<std::pair<double, double>> centres;
+	for (const Body &body : _bodies)
+		if (body.mass > 0.0) centres.emplace_back(body.x, body.y);
+	if (centres.empty()) centres.emplace_back(sumX / count, sumY / count);
 	const double limit =
 		static_cast<double>(_config.despawnDistance) * _config.despawnDistance;
 	for (std::size_t i = _particles.size(); i-- > 0;) {
-		const double dx = _particles[i].x - centreX;
-		const double dy = _particles[i].y - centreY;
-		if (dx * dx + dy * dy > limit) remove(i);
+		double nearest = limit + 1.0;
+		for (const auto &[x, y] : centres) {
+			const double dx = _particles[i].x - x;
+			const double dy = _particles[i].y - y;
+			nearest = std::min(nearest, dx * dx + dy * dy);
+		}
+		if (nearest > limit) remove(i);
 	}
 	return *this;
 }
@@ -1116,6 +1151,13 @@ raylib::Color World::pixelFor(const Chunk &chunk, const Particle &particle) cons
 	case Settings::RenderMode::Density:
 		return Heatmap::sample(
 			Heatmap::density(substance.getProperties().density));
+	case Settings::RenderMode::Body: {
+		const raylib::Color base = substance.colorOf(particle);
+		if (particle.body == 0)
+			return raylib::Color(base.r / 5, base.g / 5, base.b / 5, 255);
+		const float hue = std::fmod(particle.body * 137.508f, 360.0f);
+		return raylib::Color(ColorFromHSV(hue, 0.65f, 0.95f));
+	}
 	case Settings::RenderMode::Sleeping: {
 		const bool asleep = chunk.awake == 0 || isAsleep(particle);
 		const raylib::Color base = substance.colorOf(particle);
