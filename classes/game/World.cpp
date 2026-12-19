@@ -883,6 +883,8 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 			if (particle.still < 255) ++particle.still;
 			++scanState()->stepped;
 			applyGravity(local, particle);
+			if (!_forces.empty())
+				applyForce(local, static_cast<std::size_t>(index), particle);
 			if (particle.body == 0) {
 				_materials.at(particle.material)
 					.step(*this, static_cast<std::size_t>(index), local);

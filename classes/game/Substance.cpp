@@ -105,8 +105,8 @@ int Substance::fallDirection(const StepContext &context) const noexcept {
 bool Substance::fallWithGravity(World &world, std::size_t index,
 								const StepContext &context) const {
 	return world.travel(index, context, _properties,
-						context.gravityX * _properties.gravityScale,
-						context.gravityY * _properties.gravityScale);
+						context.gravityX * _properties.gravityScale + context.forceX,
+						context.gravityY * _properties.gravityScale + context.forceY);
 }
 
 static void damp(Particle &particle, float friction) {
@@ -266,8 +266,9 @@ void Gas::step(World &world, std::size_t index,
 			context.gravity * std::max(std::abs(_properties.gravityScale), 0.05f);
 		const float push = std::clamp(error * context.stiffness, -limit, limit);
 		heading = error > 0.0f ? context.down + 4 : context.down;
-		alive = world.travel(index, context, _properties, context.upX * push,
-							 context.upY * push);
+		alive = world.travel(index, context, _properties,
+							 context.upX * push + context.forceX,
+							 context.upY * push + context.forceY);
 	} else {
 		alive = fallWithGravity(world, index, context);
 	}

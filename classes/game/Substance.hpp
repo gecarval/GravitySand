@@ -53,6 +53,10 @@ struct StepContext {
 	float scaleHeight;
 	float stiffness;
 	float bandThickness;
+	// The particle's neighbour force (M10, Forces model), added to its
+	// acceleration as is (not scaled by gravityScale).
+	float forceX;
+	float forceY;
 };
 
 class Substance : public Object {

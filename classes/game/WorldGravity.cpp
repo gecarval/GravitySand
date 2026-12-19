@@ -536,6 +536,35 @@ World::LocalGravity World::localGravity(Particle &particle, bool remember) {
 	return local;
 }
 
+// Forces model (M10): a liquid or gas particle's neighbour force joins its
+// acceleration, and the rules' "down" becomes the direction of the total
+// pull (gravity × gravityScale + force), so when the cell ahead is taken
+// the old rules run relative to the force. Density swaps keep using the
+// gravity alone (ScanState).
+World &World::applyForce(StepContext &local, std::size_t index,
+						 const Particle &particle) const {
+	local.forceX = 0.0f;
+	local.forceY = 0.0f;
+	if (index >= _forces.size()) return const_cast<World &>(*this);
+	const Force &force = _forces[index];
+	const Substance::Properties &properties =
+		_materials.at(particle.material).getProperties();
+	if ((force.x == 0.0f && force.y == 0.0f) ||
+		properties.kind == Substance::Kind::Solid)
+		return const_cast<World &>(*this);
+	local.forceX = force.x;
+	local.forceY = force.y;
+	const float x = local.gravityX * properties.gravityScale + force.x;
+	const float y = local.gravityY * properties.gravityScale + force.y;
+	local.hasDown = x * x + y * y >= _gMin * _gMin && (x != 0.0f || y != 0.0f);
+	if (local.hasDown) {
+		const int sector = sectorOf(x, y);
+		// fallDirection() flips "down" for buoyant materials; undo that here.
+		local.down = properties.gravityScale < 0.0f ? (sector + 4) % 8 : sector;
+	}
+	return const_cast<World &>(*this);
+}
+
 World::LocalGravity World::gravityAtPoint(float x, float y) const {
 	if (!_fieldMode) {
 		LocalGravity local;

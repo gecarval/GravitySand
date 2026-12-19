@@ -363,6 +363,8 @@ class World : public Object {
 	int				   chooseDown(Particle &particle, float x, float y,
 								  bool remember) const noexcept;
 	World			  &applyGravity(StepContext &local, Particle &particle);
+	World			  &applyForce(StepContext &local, std::size_t index,
+								  const Particle &particle) const;
 	World			  &updateBodies(const StepContext &context,
 									const Settings &settings);
 	World			  &labelBodies();
