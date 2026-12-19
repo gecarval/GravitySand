@@ -53,7 +53,14 @@ class GravityField : public Object {
 	Params			  _params;
 
 	std::int32_t makeNode(float centreX, float centreY, float half, int depth);
-	void		 insert(float x, float y, float mass);
+	struct Item {
+		float x;
+		float y;
+		float mass;
+	};
+	std::vector<Item> _items; // build scratch, kept to reuse its memory
+	std::int32_t buildRange(float centreX, float centreY, float half, int depth,
+							Item *begin, Item *end);
 
   public:
 	explicit GravityField(float leafSize = 4.0f);

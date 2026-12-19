@@ -15,63 +15,61 @@ std::int32_t GravityField::makeNode(float centreX, float centreY, float half,
 	return static_cast<std::int32_t>(_nodes.size() - 1);
 }
 
-// Walks down from the root, adding the mass to every node on the way. A
-// leaf holding one mass splits when a second one arrives, until the leaf is
-// one block wide; masses that land in the same smallest leaf are merged.
-void GravityField::insert(float x, float y, float mass) {
-	std::int32_t node = 0;
-	while (true) {
-		Node	   &current = _nodes[static_cast<std::size_t>(node)];
-		const bool	leaf = current.child[0] < 0 && current.child[1] < 0 &&
-						  current.child[2] < 0 && current.child[3] < 0;
-		const bool	empty = current.mass <= 0.0f;
-		if (leaf && (empty || current.half <= _minHalf)) {
-			current.mass += mass;
-			current.massX += mass * x;
-			current.massY += mass * y;
-			return;
+// Builds the node for a square and the masses in it, top-down: a square
+// with one mass, or one block wide, is a leaf holding them all; otherwise
+// the masses are split into quadrants (x >= centre is the right half, as
+// the walk reads it) and each non-empty quadrant gets its own node. The
+// shape is the one inserting the masses one by one gave, without chasing
+// down from the root for every mass. Node sums are weighted until build()
+// divides them.
+std::int32_t GravityField::buildRange(float centreX, float centreY, float half,
+									  int depth, Item *begin, Item *end) {
+	const std::int32_t node = makeNode(centreX, centreY, half, depth);
+	if (end - begin == 1 || half <= _minHalf) {
+		float mass = 0.0f, x = 0.0f, y = 0.0f;
+		for (const Item *item = begin; item != end; ++item) {
+			mass += item->mass;
+			x += item->mass * item->x;
+			y += item->mass * item->y;
 		}
-		if (leaf) {
-			// Push the mass already here one level down first.
-			const float oldMass = current.mass;
-			const float oldX = current.massX / oldMass;
-			const float oldY = current.massY / oldMass;
-			const int	quadrant = (oldX >= current.centreX ? 1 : 0) |
-								 (oldY >= current.centreY ? 2 : 0);
-			const float half = current.half * 0.5f;
-			const float cx =
-				current.centreX + ((quadrant & 1) ? half : -half);
-			const float cy =
-				current.centreY + ((quadrant & 2) ? half : -half);
-			const int		   depth = current.depth + 1;
-			const std::int32_t child = makeNode(cx, cy, half, depth);
-			Node &moved = _nodes[static_cast<std::size_t>(child)];
-			moved.mass = oldMass;
-			moved.massX = oldMass * oldX;
-			moved.massY = oldMass * oldY;
-			_nodes[static_cast<std::size_t>(node)].child[quadrant] = child;
-		}
-		Node &parent = _nodes[static_cast<std::size_t>(node)];
-		parent.mass += mass;
-		parent.massX += mass * x;
-		parent.massY += mass * y;
-		const int quadrant =
-			(x >= parent.centreX ? 1 : 0) | (y >= parent.centreY ? 2 : 0);
-		if (parent.child[quadrant] < 0) {
-			const float half = parent.half * 0.5f;
-			const float cx = parent.centreX + ((quadrant & 1) ? half : -half);
-			const float cy = parent.centreY + ((quadrant & 2) ? half : -half);
-			const int	depth = parent.depth + 1;
-			const std::int32_t child = makeNode(cx, cy, half, depth);
-			_nodes[static_cast<std::size_t>(node)].child[quadrant] = child;
-			Node &created = _nodes[static_cast<std::size_t>(child)];
-			created.mass = mass;
-			created.massX = mass * x;
-			created.massY = mass * y;
-			return;
-		}
-		node = parent.child[quadrant];
+		Node &leaf = _nodes[static_cast<std::size_t>(node)];
+		leaf.mass = mass;
+		leaf.massX = x;
+		leaf.massY = y;
+		return node;
 	}
+	Item *const bottom = std::partition(
+		begin, end, [centreY](const Item &item) { return item.y < centreY; });
+	Item *const split[5] = {
+		begin,
+		std::partition(begin, bottom,
+					   [centreX](const Item &item) { return item.x < centreX; }),
+		bottom,
+		std::partition(bottom, end,
+					   [centreX](const Item &item) { return item.x < centreX; }),
+		end};
+	const float child = half * 0.5f;
+	float		mass = 0.0f, x = 0.0f, y = 0.0f;
+	for (int quadrant = 0; quadrant < 4; ++quadrant) {
+		// Quadrant order: 0 left-top, 1 right-top, 2 left-bottom, 3
+		// right-bottom (bit 0: x >= centre, bit 1: y >= centre).
+		Item *const from = split[quadrant];
+		Item *const to = split[quadrant + 1];
+		if (from == to) continue;
+		const std::int32_t made = buildRange(
+			centreX + ((quadrant & 1) ? child : -child),
+			centreY + ((quadrant & 2) ? child : -child), child, depth + 1, from, to);
+		const Node &built = _nodes[static_cast<std::size_t>(made)];
+		mass += built.mass;
+		x += built.massX;
+		y += built.massY;
+		_nodes[static_cast<std::size_t>(node)].child[quadrant] = made;
+	}
+	Node &parent = _nodes[static_cast<std::size_t>(node)];
+	parent.mass = mass;
+	parent.massX = x;
+	parent.massY = y;
+	return node;
 }
 
 // The root is a square whose side is a power of two around the masses, so
@@ -103,12 +101,17 @@ GravityField &GravityField::build(const std::vector<Mass> &masses,
 	_originX = std::floor((minX + maxX) * 0.5 / step) * step;
 	_originY = std::floor((minY + maxY) * 0.5 / step) * step;
 	half *= 2.0; // room for the snapped centre
-	_nodes.reserve(masses.size() * 2);
-	makeNode(0.0f, 0.0f, static_cast<float>(half), 0);
+	_items.clear();
 	for (const Mass &m : masses)
 		if (m.mass > 0.0f)
-			insert(static_cast<float>(m.x - _originX),
-				   static_cast<float>(m.y - _originY), m.mass);
+			_items.push_back(Item{static_cast<float>(m.x - _originX),
+								  static_cast<float>(m.y - _originY), m.mass});
+	_nodes.reserve(_items.size() * 2 + 1);
+	if (_items.empty())
+		makeNode(0.0f, 0.0f, static_cast<float>(half), 0);
+	else
+		buildRange(0.0f, 0.0f, static_cast<float>(half), 0, _items.data(),
+				   _items.data() + _items.size());
 	for (Node &node : _nodes)
 		if (node.mass > 0.0f) {
 			node.massX /= node.mass;
