@@ -183,6 +183,9 @@ class World : public Object {
 	float												_gMin;
 	float												_phiSurface;
 	float												_gSurface;
+	// When the surface level was last found (it moves slowly).
+	std::uint64_t										_surfaceTick = 0;
+	bool												_surfaceKnown = false;
 	std::uint64_t										_tick;
 	std::size_t											_fieldEvaluations;
 	float												_gravityMs;
@@ -245,6 +248,7 @@ class World : public Object {
 	static constexpr int		 _blockSize = 4;
 	static constexpr std::uint64_t _fieldRefreshTicks = 30;
 	static constexpr std::uint64_t _awakeFieldTicks = 3;
+	static constexpr std::uint64_t _surfaceTicks = 10;
 	static constexpr float		 _directionSlack = 7.5f;
 	static constexpr std::size_t _gpuMinSamples = 2048;
 	static constexpr std::size_t _gpuMinMasses = 16384;

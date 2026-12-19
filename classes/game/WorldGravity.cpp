@@ -258,8 +258,9 @@ World &World::findSurfacePotential() {
 							(static_cast<float>(block / _blocks) + 0.5f) * size;
 			const float phi =
 				chunk->fieldPhi[block] - (x * _uniformX + y * _uniformY);
-			const float pull = std::hypot(chunk->fieldX[block] + _uniformX,
-										  chunk->fieldY[block] + _uniformY);
+			const float gx = chunk->fieldX[block] + _uniformX;
+			const float gy = chunk->fieldY[block] + _uniformY;
+			const float pull = std::sqrt(gx * gx + gy * gy);
 			if (!any || phi < deepest) {
 				deepest = phi;
 				deepestPull = pull;
@@ -379,7 +380,13 @@ World &World::prepareGravity(const Settings &settings) {
 				   _attractors, _params);
 	_cpuTreeBuilt = needCpuTree;
 	evaluateFields();
-	findSurfacePotential();
+	// The ground level moves slowly next to the cost of sorting every
+	// ground block, so it is found again every few ticks.
+	if (!_surfaceKnown || _tick - _surfaceTick >= _surfaceTicks) {
+		findSurfacePotential();
+		_surfaceTick = _tick;
+		_surfaceKnown = true;
+	}
 	_gravityMs = std::chrono::duration<float, std::milli>(
 					 std::chrono::steady_clock::now() - start)
 					 .count();
