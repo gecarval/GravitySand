@@ -881,14 +881,19 @@ Tasks
 - [x] Bodies (part): labelling is a parallel flood fill per chunk, then a
       parallel border pass and a union-find (same body order as before);
       `gatherBodies` sums 64 fixed slices in parallel.
-- [ ] Bodies, rest: the serial steps of labelling (old-body sums,
-      numbering, per-body loops, about 16 ms per labelling at 400k);
-      skip relabelling when nothing changed.
+- [x] Bodies, rest: every step of labelling is parallel (old-body sums
+      and body sums over fixed slices, numbering from per-chunk piece
+      lists without atomics, one parallel re-framing pass): ~60 -> ~21 ms
+      per labelling at 400k. `gatherBodies` only runs after labelling or
+      when particle indices or materials changed (a layout counter).
+- [ ] Bodies, later: skip relabelling when nothing changed.
 - [x] Heat (part): exchange coefficients per material pair from a table.
       A vapour cloud keeps heat awake legitimately: it spawns hot and
       cools through the air at its edges, and gas chunks never sleep.
-- [ ] Heat, rest: skip chunks whose temperatures are all within
-      `_heatQuiet` of their neighbours' even while awake.
+- [x] Heat, rest: an awake chunk with no heat activity is checked every
+      4 ticks instead of every tick (energy still exact; lava+water test:
+      vapour 120 -> 117). Little gain in the scenes, whose vapour really
+      is cooling; it helps where sand moves at one temperature.
 - [x] Gases (part): `wakeAround` reads its 9 cells from one chunk away
       from chunk borders; `edges()` returns at once inside the world.
 - [ ] Gases, rest: let gas that has settled into its band sleep; a cloud
@@ -896,19 +901,33 @@ Tasks
       the force model of M12 to get much cheaper.
 - [ ] Block masses: update them on `place` / `unplace` instead of summing
       awake chunks every tick.
+- [x] Memory order: every 120 ticks (16k+ particles) the particle array
+      is sorted into chunk and cell order, in parallel. Over 400 ticks at
+      ~180k: gas 13.3 -> 11.9 ms, planet + vapour 26.9 -> 25.2, solids
+      unchanged.
+- Tried and dropped (no measurable gain): skipping rigid solids in the
+  scan (they sit in sleeping chunks), and an early return in
+  `displace` for the same material.
 - [x] Each change so far keeps `make test` (thread determinism included),
       `make gputest` (both shader paths) and the momentum tests green.
       Auto now runs the GPU field on 619 of 900 ticks in the GPU world
       test (was 900): staggered refresh leaves some ticks under the
       2048-sample threshold, where the CPU is cheaper.
 
-Progress (400k particles, 4 threads, ms per tick; worst = slowest tick):
+Progress (400k particles, 4 threads, ms per tick, best of 3 runs of 60
+ticks; worst = slowest tick):
 
-| Scene | baseline | now | gravity | bodies | scan | heat | worst now |
+| Scene | baseline | now | gravity | bodies | scan | heat | worst |
 |---|---|---|---|---|---|---|---|
-| solids 396k | 64.2 | 31.5 | 15.9 → 9.2 | 30.8 → 8.2 | 13.8 → 10.9 | 3.6 → 3.1 | 76 (was 115) |
-| mixed 435k | 105.9 | 52.0 | 15.5 → 6.5 | 18.2 → 5.1 | 59.0 → 32.8 | 13.1 → 7.5 | 76 |
-| gas 464k | 28.9 | 19.4 | 7.1 → 3.6 | 2.9 → 2.1 | 6.3 → 5.0 | 12.5 → 8.6 | 34 |
+| solids 396k | 64.2 | 23.8 | 15.9 → 8.7 | 30.8 → 3.4 | 13.8 → 9.8 | 3.6 → 1.9 | 115 → 53 |
+| mixed 435k | 105.9 | 51.0 | 15.5 → 7.1 | 18.2 → 2.4 | 59.0 → 33.4 | 13.1 → 8.0 | 70 |
+| gas 464k | 28.9 | 21.0 | 7.1 → 4.3 | 2.9 → 1.4 | 6.3 → 5.5 | 12.5 → 9.6 | 36 |
+
+What is left is spread thin: the mixed scene's scan is a vapour cloud
+falling onto a planet, its cost split over `displace`, `resolve`,
+`wakeAround`, `sampleField` and `travel` (5–10% each). Fewer gas steps
+(settled gas sleeping, or M12's forces) is the way down from here; heat in
+the gas scene is real cooling at ~80 ns per particle, bound by memory.
 
 **Targets** (400k particles, 4 threads): solids ≤ 16 ms per tick, mixed
 ≤ 25 ms, gas ≤ 10 ms.
