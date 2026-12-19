@@ -144,25 +144,46 @@ void World::loseMomentum(const Particle &particle, float x, float y) {
 World &World::labelBodies() {
 	PROFILE_ZONE("labelBodies");
 	const std::size_t		   count = _particles.size();
+	const std::size_t		   oldCount = _bodies.size() + 1;
 	std::vector<std::uint16_t> old(count);
-	for (std::size_t i = 0; i < count; ++i) {
-		old[i] = _particles[i].body <= _bodies.size() ? _particles[i].body : 0;
-		_particles[i].body = 0;
-	}
-	std::vector<float> density(_materials.size());
+	std::vector<float>		   density(_materials.size());
 	for (std::size_t m = 0; m < density.size(); ++m)
 		density[m] = _materials.at(m).getProperties().density;
-	std::vector<double> oldMass(_bodies.size() + 1, 0.0);
-	std::vector<double> oldX(_bodies.size() + 1, 0.0);
-	std::vector<double> oldY(_bodies.size() + 1, 0.0);
-	for (std::size_t i = 0; i < count; ++i) {
-		if (old[i] == 0) continue;
-		const Particle &particle = _particles[i];
-		const double	mass = density[particle.material];
-		oldMass[old[i]] += mass;
-		oldX[old[i]] += mass * (particle.x + particle.offsetX);
-		oldY[old[i]] += mass * (particle.y + particle.offsetY);
+	// Fixed index slices summed in order (as in gatherBodies): the same
+	// result with any thread count.
+	const std::size_t slices = oldCount <= 257 && count > 65536 ? 64 : 1;
+	std::vector<std::vector<double>> oldParts(slices);
+	{
+		const long jobs = static_cast<long>(slices);
+#pragma omp parallel for schedule(static, 1) if (slices > 1)
+		for (long sl = 0; sl < jobs; ++sl) {
+			std::vector<double> &part = oldParts[static_cast<std::size_t>(sl)];
+			part.assign(3 * oldCount, 0.0);
+			const std::size_t from = count * static_cast<std::size_t>(sl) / slices;
+			const std::size_t to = count * static_cast<std::size_t>(sl + 1) / slices;
+			for (std::size_t i = from; i < to; ++i) {
+				Particle &particle = _particles[i];
+				const std::uint16_t was =
+					particle.body <= _bodies.size() ? particle.body : 0;
+				old[i] = was;
+				particle.body = 0;
+				if (was == 0) continue;
+				const double mass = density[particle.material];
+				part[3 * was] += mass;
+				part[3 * was + 1] += mass * (particle.x + particle.offsetX);
+				part[3 * was + 2] += mass * (particle.y + particle.offsetY);
+			}
+		}
 	}
+	std::vector<double> oldMass(oldCount, 0.0);
+	std::vector<double> oldX(oldCount, 0.0);
+	std::vector<double> oldY(oldCount, 0.0);
+	for (const std::vector<double> &part : oldParts)
+		for (std::size_t b = 1; b < oldCount; ++b) {
+			oldMass[b] += part[3 * b];
+			oldX[b] += part[3 * b + 1];
+			oldY[b] += part[3 * b + 2];
+		}
 	// Per material: is it a gas (never in a body)?
 	std::vector<std::uint8_t> gas(_materials.size());
 	for (std::size_t m = 0; m < gas.size(); ++m)
@@ -299,68 +320,118 @@ World &World::labelBodies() {
 			const std::uint32_t b = find(second);
 			if (a != b) root[std::max(a, b)] = std::min(a, b);
 		}
-	// 3. Components in the order their first cell is met (sorted chunks,
-	//    then cells), as the old flood fill numbered them; members in cell
-	//    order. Serial and fixed, so threads don't change anything.
-	std::vector<std::uint32_t>			  slot(count, unset);
-	std::vector<std::vector<std::size_t>> components;
-	for (const Chunk *chunk : chunks)
-		for (const std::int32_t cell : chunk->cells) {
+	// 3. Components, numbered in the order their first cell is met (sorted
+	//    chunks, then cells), as the old flood fill numbered them.
+	//    top: each particle's final piece (read-only walks, no writes).
+	std::vector<std::uint32_t> top(count, unset);
+	const long				   chunkJobs = static_cast<long>(chunks.size());
+#pragma omp parallel for schedule(dynamic, 1) if (chunkJobs > 1)
+	for (long c = 0; c < chunkJobs; ++c)
+		for (const std::int32_t cell : chunks[static_cast<std::size_t>(c)]->cells) {
 			if (cell < 0) continue;
 			const std::size_t index = static_cast<std::size_t>(cell);
-			if (root[index] == unset) continue;
-			const std::uint32_t r = find(static_cast<std::uint32_t>(index));
-			if (slot[r] == unset) {
-				slot[r] = static_cast<std::uint32_t>(components.size());
-				components.emplace_back();
-			}
-			components[slot[r]].push_back(index);
+			std::uint32_t	  r = root[index];
+			if (r == unset) continue;
+			while (root[r] != r) r = root[r];
+			top[index] = r;
 		}
-	std::vector<Body>		   bodies;
-	std::vector<double>		   share(_bodies.size() + 1, 0.0);
-	std::vector<std::uint16_t> touched;
-	for (const std::vector<std::size_t> &component : components) {
-		if (component.size() < _bodyMinCells || bodies.size() >= _maxBodies) {
-			for (const std::size_t index : component) {
-				if (old[index] == 0) continue;
-				Particle   &particle = _particles[index];
-				const Body &was = _bodies[old[index] - 1u];
-				particle.velocityX += was.velocityX;
-				particle.velocityY += was.velocityY;
-				particle.still = 0;
+	//    Each chunk lists its pieces in the order it first meets them, with
+	//    how many cells each has there; walking the chunks in order then
+	//    numbers the pieces as a serial scan would, without atomics.
+	struct Seen {
+		std::uint32_t top;
+		std::uint32_t cells;
+	};
+	std::vector<std::vector<Seen>> seen(chunks.size());
+#pragma omp parallel for schedule(dynamic, 1) if (chunkJobs > 1)
+	for (long c = 0; c < chunkJobs; ++c) {
+		std::vector<Seen> &list = seen[static_cast<std::size_t>(c)];
+		std::size_t		   last = 0;
+		for (const std::int32_t cell : chunks[static_cast<std::size_t>(c)]->cells) {
+			if (cell < 0) continue;
+			const std::uint32_t t = top[static_cast<std::size_t>(cell)];
+			if (t == unset) continue;
+			if (last < list.size() && list[last].top == t) {
+				++list[last].cells;
+				continue;
 			}
-			continue;
+			last = 0;
+			while (last < list.size() && list[last].top != t) ++last;
+			if (last == list.size()) list.push_back(Seen{t, 0});
+			++list[last].cells;
 		}
-		Body   body;
-		double momentumX = 0.0;
-		double momentumY = 0.0;
-		touched.clear();
-		for (const std::size_t index : component) {
-			const Particle &particle = _particles[index];
-			const double	mass = density[particle.material];
-			body.mass += mass;
-			body.measuredX += mass * (particle.x + particle.offsetX);
-			body.measuredY += mass * (particle.y + particle.offsetY);
-			momentumX += mass * particle.velocityX;
-			momentumY += mass * particle.velocityY;
-			if (old[index] != 0) {
-				const Body &was = _bodies[old[index] - 1u];
-				momentumX += mass * was.velocityX;
-				momentumY += mass * was.velocityY;
-				if (share[old[index]] == 0.0) touched.push_back(old[index]);
-				share[old[index]] += mass;
+	}
+	std::vector<std::uint32_t> slot(count, unset);
+	std::vector<std::uint32_t> size;
+	for (const std::vector<Seen> &list : seen)
+		for (const Seen &piece : list) {
+			if (slot[piece.top] == unset) {
+				slot[piece.top] = static_cast<std::uint32_t>(size.size());
+				size.push_back(0);
+			}
+			size[slot[piece.top]] += piece.cells;
+		}
+	const std::uint32_t components = static_cast<std::uint32_t>(size.size());
+	//    Which components become bodies, in component order.
+	std::vector<std::uint16_t> bodyOf(components, 0);
+	std::size_t				   bodyCount = 0;
+	for (std::uint32_t k = 0; k < components; ++k)
+		if (size[k] >= _bodyMinCells && bodyCount < _maxBodies)
+			bodyOf[k] = static_cast<std::uint16_t>(++bodyCount);
+	const auto newBody = [&](std::size_t i) -> std::uint16_t {
+		return top[i] == unset ? 0 : bodyOf[slot[top[i]]];
+	};
+	// 4. Each body's mass, centre, momentum and how much of each old body
+	//    it took, over fixed index slices summed in order.
+	const std::size_t fields = 5 + oldCount; // mass, x, y, px, py, shares
+	const std::size_t sumSlices =
+		bodyCount * fields <= 65536 && count > 65536 ? 64 : 1;
+	std::vector<std::vector<double>> sums(sumSlices);
+	{
+		const long jobs = static_cast<long>(sumSlices);
+#pragma omp parallel for schedule(static, 1) if (sumSlices > 1)
+		for (long sl = 0; sl < jobs; ++sl) {
+			std::vector<double> &part = sums[static_cast<std::size_t>(sl)];
+			part.assign(bodyCount * fields, 0.0);
+			const std::size_t from = count * static_cast<std::size_t>(sl) / sumSlices;
+			const std::size_t to = count * static_cast<std::size_t>(sl + 1) / sumSlices;
+			for (std::size_t i = from; i < to; ++i) {
+				const std::uint16_t id = newBody(i);
+				if (id == 0) continue;
+				const Particle &particle = _particles[i];
+				const double	mass = density[particle.material];
+				double		   *row = part.data() + (id - 1u) * fields;
+				row[0] += mass;
+				row[1] += mass * (particle.x + particle.offsetX);
+				row[2] += mass * (particle.y + particle.offsetY);
+				row[3] += mass * particle.velocityX;
+				row[4] += mass * particle.velocityY;
+				if (old[i] != 0) {
+					const Body &was = _bodies[old[i] - 1u];
+					row[3] += mass * was.velocityX;
+					row[4] += mass * was.velocityY;
+					row[5 + old[i]] += mass;
+				}
 			}
 		}
+	}
+	std::vector<Body> bodies(bodyCount);
+	for (std::size_t b = 0; b < bodyCount; ++b) {
+		Body			   &body = bodies[b];
+		std::vector<double> row(fields, 0.0);
+		for (const std::vector<double> &part : sums)
+			for (std::size_t f = 0; f < fields; ++f) row[f] += part[b * fields + f];
+		body.mass = row[0];
+		// The old body that gave it the most mass (the lower id on a tie).
 		std::uint16_t identity = 0;
-		for (const std::uint16_t id : touched) {
-			if (identity == 0 || share[id] > share[identity]) identity = id;
-		}
-		for (const std::uint16_t id : touched) share[id] = 0.0;
+		for (std::size_t o = 1; o < oldCount; ++o)
+			if (row[5 + o] > 0.0 && (identity == 0 || row[5 + o] > row[5 + identity]))
+				identity = static_cast<std::uint16_t>(o);
 		if (body.mass > 0.0) {
-			body.velocityX = static_cast<float>(momentumX / body.mass);
-			body.velocityY = static_cast<float>(momentumY / body.mass);
-			body.measuredX /= body.mass;
-			body.measuredY /= body.mass;
+			body.velocityX = static_cast<float>(row[3] / body.mass);
+			body.velocityY = static_cast<float>(row[4] / body.mass);
+			body.measuredX = row[1] / body.mass;
+			body.measuredY = row[2] / body.mass;
 		}
 		body.x = body.measuredX;
 		body.y = body.measuredY;
@@ -373,22 +444,29 @@ World &World::labelBodies() {
 			body.x = was.x + body.measuredX - oldX[identity] / oldMass[identity];
 			body.y = was.y + body.measuredY - oldY[identity] / oldMass[identity];
 		}
-		const std::uint16_t id = static_cast<std::uint16_t>(bodies.size() + 1);
-		for (const std::size_t index : component) {
-			Particle   &particle = _particles[index];
-			const float fromX =
-				old[index] != 0 ? _bodies[old[index] - 1u].velocityX : 0.0f;
-			const float fromY =
-				old[index] != 0 ? _bodies[old[index] - 1u].velocityY : 0.0f;
-			const float dx = fromX - body.velocityX;
-			const float dy = fromY - body.velocityY;
-			particle.velocityX += dx;
-			particle.velocityY += dy;
-			if (old[index] == 0 || std::hypot(dx, dy) > _impactSpeed)
-				particle.still = 0;
-			particle.body = id;
+	}
+	// 5. Every particle in the new frame: loose ones keep their old body's
+	//    velocity, members are re-expressed in their new body's.
+#pragma omp parallel for schedule(static) if (count > 65536)
+	for (std::size_t i = 0; i < count; ++i) {
+		const std::uint16_t id = newBody(i);
+		Particle		   &particle = _particles[i];
+		const float fromX = old[i] != 0 ? _bodies[old[i] - 1u].velocityX : 0.0f;
+		const float fromY = old[i] != 0 ? _bodies[old[i] - 1u].velocityY : 0.0f;
+		if (id == 0) {
+			if (old[i] == 0) continue;
+			particle.velocityX += fromX;
+			particle.velocityY += fromY;
+			particle.still = 0;
+			continue;
 		}
-		bodies.push_back(body);
+		const Body &body = bodies[id - 1u];
+		const float dx = fromX - body.velocityX;
+		const float dy = fromY - body.velocityY;
+		particle.velocityX += dx;
+		particle.velocityY += dy;
+		if (old[i] == 0 || std::hypot(dx, dy) > _impactSpeed) particle.still = 0;
+		particle.body = id;
 	}
 	_bodies = std::move(bodies);
 	_bodiesLabelled = true;
