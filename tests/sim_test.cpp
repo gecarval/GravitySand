@@ -462,6 +462,39 @@ static void m6(const MaterialRegistry &m) {
 	  Settings u; u.loadText(t.dumpText({"world"}), {"world"});
 	  CHECK(u.keys.spec(Keymap::Action::Pause) == "SPACE", "section filter leaked keys"); }
 }
+static bool warned(const MaterialRegistry::LoadResult &r, const std::string &text) {
+	for (const std::string &w : r.warnings) if (w.find(text) != std::string::npos) return true;
+	return false;
+}
+static void m10Materials(const MaterialRegistry &m) {
+	const auto &water = m.at(m.find("Water")).getProperties(), &lava = m.at(m.find("Lava")).getProperties();
+	const auto &fire = m.at(m.find("Fire")).getProperties(), &sand = m.at(m.find("Sand")).getProperties();
+	CHECK(water.repulsion == 200 && water.cohesion == 5 && water.range == 2, "water forces %g %g %g", water.repulsion, water.cohesion, water.range);
+	CHECK(lava.cohesion > water.cohesion && fire.repulsion == 100 && fire.cohesion == 0, "lava/fire forces");
+	CHECK(sand.repulsion == 0 && sand.cohesion == 0, "sand has forces");
+	CHECK(m.mix(m.find("Water"), m.find("Lava")) == 1.0f, "default mix not 1");
+	const char *path = "m10_materials_test.json";
+	{ std::ofstream out(path); out << R"({"materials": [
+		{"name": "A", "class": "liquid", "repulsion": 5000, "cohesion": -1, "range": 9, "mix": {"B": 0.25, "C": 0.5, "Nope": 0}},
+		{"name": "B", "class": "liquid", "mix": {"A": 0.25}},
+		{"name": "C", "class": "gas", "mix": {"A": 0.2}},
+		{"name": "D", "class": "solid"}]})"; }
+	MaterialRegistry r; const MaterialRegistry::LoadResult res = r.load(path);
+	const size_t a = r.find("A"), b = r.find("B"), c = r.find("C"), d = r.find("D");
+	const auto &pa = r.at(a).getProperties();
+	CHECK(!res.usedDefaults && r.size() == 4, "test materials not loaded");
+	CHECK(pa.repulsion == 2000 && pa.cohesion == 0 && pa.range == 4, "not clamped %g %g %g", pa.repulsion, pa.cohesion, pa.range);
+	CHECK(warned(res, "A: repulsion: out of range") && warned(res, "A: cohesion: out of range") && warned(res, "A: range: out of range"), "no clamp warnings");
+	CHECK(r.mix(a, b) == 0.25f && r.mix(b, a) == 0.25f, "mix A-B %g %g", r.mix(a, b), r.mix(b, a));
+	CHECK(r.mix(a, c) == 0.2f && r.mix(c, a) == 0.2f && warned(res, "disagrees"), "mix A-C %g %g", r.mix(a, c), r.mix(c, a));
+	CHECK(warned(res, "unknown material \"Nope\""), "unknown mix name not warned");
+	CHECK(r.mix(b, c) == 1.0f && r.mix(a, d) == 1.0f && r.mix(d, d) == 1.0f, "missing mix not 1");
+	std::string error; CHECK(r.save(path, error), "save failed: %s", error.c_str());
+	MaterialRegistry again; again.load(path);
+	CHECK(again.mix(a, b) == 0.25f && again.mix(a, c) == 0.2f && again.at(a).getProperties().repulsion == 2000, "mix or forces lost on save");
+	std::filesystem::remove(path);
+	for (const std::string &w : res.warnings) printf("  [m10 materials] %s\n", w.c_str());
+}
 int main() {
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
@@ -579,6 +612,7 @@ int main() {
 	m4(m);
 	m6(m);
 	m8(m);
+	m10Materials(m);
 	{ // M7: the old single switch migrates to every simulation it drove, once
 	  Settings t;
 	  Settings::LoadResult r = t.loadText(R"({"debug": {"overlay": false, "compute": "GPU", "compareCompute": true}})");

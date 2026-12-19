@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The materials of a run, read from materials.json. A missing file is
@@ -22,15 +23,21 @@ class MaterialRegistry : public Object {
 
 	static constexpr std::size_t npos = static_cast<std::size_t>(-1);
 
+	// A material's "mix" map as read: other material's name, value 0..1.
+	using MixMap = std::vector<std::pair<std::string, float>>;
+
   private:
 	std::vector<std::unique_ptr<Substance>> _materials;
 	// Pairwise `mix` (M10), size() x size(), 1 unless a material's "mix"
 	// map says otherwise; symmetric.
 	std::vector<float>						_mix;
+	std::vector<MixMap>						_mixMaps;
 
 	static bool parseInto(const std::string						&text,
 						  std::vector<std::unique_ptr<Substance>> &materials,
+						  std::vector<MixMap>					&mixMaps,
 						  std::vector<std::string>				&warnings);
+	void		buildMix(std::vector<std::string> &warnings);
 
   public:
 	MaterialRegistry();

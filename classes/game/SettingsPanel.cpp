@@ -181,6 +181,12 @@ SettingsPanel &SettingsPanel::buildMaterialsPage() {
 	materialSlider(page, "Conductivity", 0.0f, 1.0f, 0.01f, &P::conductivity);
 	materialSlider(page, "Heat capacity", 0.05f, 10.0f, 0.05f,
 				   &P::heatCapacity);
+	materialSlider(page, "Repulsion (forces)", 0.0f, 2000.0f, 1.0f,
+				   &P::repulsion);
+	materialSlider(page, "Cohesion (forces)", 0.0f, 500.0f, 0.5f,
+				   &P::cohesion);
+	materialSlider(page, "Cohesion range (cells)", 1.0f, 4.0f, 0.1f,
+				   &P::range);
 	materialSlider(page, "Colour variation", 0.0f, 0.5f, 0.01f, &P::shade);
 	materialToggle(page, "Rigid (never moves)", &P::rigid);
 	materialToggle(page, "Gas settles in a band", &P::band);

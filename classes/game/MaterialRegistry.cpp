@@ -12,6 +12,11 @@
 
 using Json = nlohmann::json;
 
+// Forces are accelerations in cells/s2, against a default uniform gravity
+// of 50: liquids repel at 4x gravity and gases at 2x, so a cell holds up
+// the column above it; liquid cohesion is a fraction of gravity, 0.1x for
+// Water and 0.3x for the stickier Lava. Gases don't stick.
+
 static constexpr const char *defaultMaterials = R"({
   "materials": [
     { "name": "Sand", "class": "solid", "color": "#C2B280", "shade": 0.1,
@@ -30,27 +35,33 @@ static constexpr const char *defaultMaterials = R"({
       "density": 0.3, "friction": 0.5, "drag": 4, "drift": 0.3,
       "temperature": -5, "conductivity": 0.05, "heatCapacity": 2 },
     { "name": "Water", "class": "liquid", "color": "#2E6FD8", "shade": 0.05,
-      "density": 1.0, "fluidity": 4, "conductivity": 0.3, "heatCapacity": 4 },
+      "density": 1.0, "fluidity": 4, "conductivity": 0.3, "heatCapacity": 4,
+      "repulsion": 200, "cohesion": 5, "range": 2 },
     { "name": "Lava", "class": "liquid", "color": "#FF4A10", "shade": 0.12,
       "density": 2.6, "fluidity": 1, "friction": 0.6, "temperature": 1400,
-      "conductivity": 0.2, "heatCapacity": 1.5 },
+      "conductivity": 0.2, "heatCapacity": 1.5, "repulsion": 200,
+      "cohesion": 15, "range": 2 },
     { "name": "Fire", "class": "gas", "color": "#FFD040", "colorEnd": "#B01800",
       "shade": 0.1, "density": 0.0003, "gravityScale": -0.6, "drag": 2,
       "drift": 0.4, "fluidity": 1, "life": [0.4, 1.2], "temperature": 800,
-      "band": false, "conductivity": 0.1, "heatSource": true },
+      "band": false, "conductivity": 0.1, "heatSource": true,
+      "repulsion": 100, "cohesion": 0 },
     { "name": "Water vapour", "class": "gas", "color": "#C8D6E4",
       "shade": 0.05, "density": 0.0006, "gravityScale": -0.3, "drag": 3,
-      "drift": 0.5, "fluidity": 2, "temperature": 110, "conductivity": 0.2 },
+      "drift": 0.5, "fluidity": 2, "temperature": 110, "conductivity": 0.2,
+      "repulsion": 100, "cohesion": 0 },
     { "name": "Cloud", "class": "gas", "color": "#E6EAF0", "shade": 0.04,
       "density": 0.0002, "gravityScale": -0.2, "drag": 4, "drift": 0.3,
-      "fluidity": 2, "temperature": 0, "conductivity": 0.2 }
+      "fluidity": 2, "temperature": 0, "conductivity": 0.2,
+      "repulsion": 100, "cohesion": 0 }
   ]
 }
 )";
 
 MaterialRegistry::MaterialRegistry() {
 	std::vector<std::string> ignored;
-	parseInto(defaultMaterials, _materials, ignored);
+	parseInto(defaultMaterials, _materials, _mixMaps, ignored);
+	buildMix(ignored);
 }
 
 std::string_view MaterialRegistry::defaults() noexcept {
@@ -141,6 +152,26 @@ class Reader {
 			warn("life: expected seconds or [min, max], kept default");
 		}
 	}
+
+	void mix(MaterialRegistry::MixMap &map) const {
+		if (!_json.contains("mix")) return;
+		const Json &value = _json.at("mix");
+		if (!value.is_object()) {
+			warn("mix: expected { \"Name\": 0..1 }, ignored");
+			return;
+		}
+		for (const auto &[name, entry] : value.items()) {
+			if (!entry.is_number()) {
+				warn("mix: " + name + ": expected a number, ignored");
+				continue;
+			}
+			const float raw = entry.get<float>();
+			const float clamped =
+				std::isfinite(raw) ? std::clamp(raw, 0.0f, 1.0f) : 1.0f;
+			if (clamped != raw) warn("mix: " + name + ": out of range, clamped");
+			map.emplace_back(name, clamped);
+		}
+	}
 };
 
 } // namespace
@@ -150,10 +181,11 @@ static const char *knownKeys[] = {
 	"density",	 "gravityScale", "drag",  "restitution", "friction",
 	"fluidity",	 "drift",		 "rigid", "life",	 "temperature",
 	"band",		 "height",		 "conductivity", "heatCapacity",
-	"heatSource"};
+	"heatSource", "repulsion",	 "cohesion",	 "range", "mix"};
 
 static std::unique_ptr<Substance> readMaterial(const Json &json,
 											  std::size_t index,
+											  MaterialRegistry::MixMap &mix,
 											  std::vector<std::string> &warnings) {
 	const std::string where = "material " + std::to_string(index + 1) + ": ";
 	if (!json.is_object() || !json.contains("name") ||
@@ -204,6 +236,10 @@ static std::unique_ptr<Substance> readMaterial(const Json &json,
 	reader.number("conductivity", properties.conductivity, 0.0f, 1.0f);
 	reader.number("heatCapacity", properties.heatCapacity, 0.05f, 100.0f);
 	reader.flag("heatSource", properties.heatSource);
+	reader.number("repulsion", properties.repulsion, 0.0f, 2000.0f);
+	reader.number("cohesion", properties.cohesion, 0.0f, 500.0f);
+	reader.number("range", properties.range, 1.0f, 4.0f);
+	reader.mix(mix);
 
 	switch (properties.kind) {
 	case Substance::Kind::Solid:
@@ -218,7 +254,7 @@ static std::unique_ptr<Substance> readMaterial(const Json &json,
 
 bool MaterialRegistry::parseInto(
 	const std::string &text, std::vector<std::unique_ptr<Substance>> &result,
-	std::vector<std::string> &warnings) {
+	std::vector<MixMap> &mixMaps, std::vector<std::string> &warnings) {
 	Json json;
 	try {
 		json = Json::parse(text);
@@ -232,9 +268,12 @@ bool MaterialRegistry::parseInto(
 		return false;
 	}
 	std::vector<std::unique_ptr<Substance>> materials;
+	std::vector<MixMap>						maps;
 	const Json							  &list = json.at("materials");
 	for (std::size_t i = 0; i < list.size(); ++i) {
-		std::unique_ptr<Substance> material = readMaterial(list[i], i, warnings);
+		MixMap					   map;
+		std::unique_ptr<Substance> material =
+			readMaterial(list[i], i, map, warnings);
 		if (!material) continue;
 		const bool duplicate =
 			std::any_of(materials.begin(), materials.end(),
@@ -251,13 +290,43 @@ bool MaterialRegistry::parseInto(
 			break;
 		}
 		materials.push_back(std::move(material));
+		maps.push_back(std::move(map));
 	}
 	if (materials.empty()) {
 		warnings.push_back("no usable materials");
 		return false;
 	}
 	result = std::move(materials);
+	mixMaps = std::move(maps);
 	return true;
+}
+
+// Each map applies both ways; when both sides name the pair, the smaller
+// value wins.
+void MaterialRegistry::buildMix(std::vector<std::string> &warnings) {
+	const std::size_t n = _materials.size();
+	_mix.assign(n * n, 1.0f);
+	std::vector<bool> named(n * n, false);
+	for (std::size_t a = 0; a < n && a < _mixMaps.size(); ++a) {
+		const std::string &self = _materials[a]->getName();
+		for (const auto &[name, value] : _mixMaps[a]) {
+			const std::size_t b = find(name);
+			if (b == npos) {
+				warnings.push_back(self + ": mix: unknown material \"" + name +
+								   "\", skipped");
+				continue;
+			}
+			float mixed = value;
+			if (named[a * n + b] && _mix[a * n + b] != value) {
+				mixed = std::min(_mix[a * n + b], value);
+				warnings.push_back(self + ": mix with " + name +
+								   " disagrees with the other side, using the "
+								   "smaller value");
+			}
+			_mix[a * n + b] = _mix[b * n + a] = mixed;
+			named[a * n + b] = named[b * n + a] = true;
+		}
+	}
 }
 
 MaterialRegistry::LoadResult MaterialRegistry::load(const std::string &path) {
@@ -278,11 +347,13 @@ MaterialRegistry::LoadResult MaterialRegistry::load(const std::string &path) {
 	}
 	std::stringstream buffer;
 	buffer << file.rdbuf();
-	if (!parseInto(buffer.str(), _materials, result.warnings)) {
+	if (!parseInto(buffer.str(), _materials, _mixMaps, result.warnings)) {
 		result.usedDefaults = true;
 		std::vector<std::string> ignored;
-		parseInto(defaultMaterials, _materials, ignored);
-	}
+		parseInto(defaultMaterials, _materials, _mixMaps, ignored);
+		buildMix(ignored);
+	} else
+		buildMix(result.warnings);
 	return result;
 }
 
@@ -300,9 +371,12 @@ MaterialRegistry::revert(const std::string &path) {
 	std::stringstream buffer;
 	buffer << file.rdbuf();
 	std::vector<std::unique_ptr<Substance>> loaded;
-	if (!parseInto(buffer.str(), loaded, result.warnings)) return result;
-	for (const std::unique_ptr<Substance> &fresh : loaded) {
-		const std::size_t index = find(fresh->getName());
+	std::vector<MixMap>						maps;
+	if (!parseInto(buffer.str(), loaded, maps, result.warnings)) return result;
+	_mixMaps.resize(_materials.size());
+	for (std::size_t i = 0; i < loaded.size(); ++i) {
+		const std::unique_ptr<Substance> &fresh = loaded[i];
+		const std::size_t				  index = find(fresh->getName());
 		if (index == npos) {
 			result.warnings.push_back(fresh->getName() +
 									  ": new material, restart to use it");
@@ -314,7 +388,9 @@ MaterialRegistry::revert(const std::string &path) {
 			continue;
 		}
 		_materials[index]->editProperties() = fresh->getProperties();
+		_mixMaps[index] = std::move(maps[i]);
 	}
+	buildMix(result.warnings);
 	return result;
 }
 
@@ -347,8 +423,8 @@ static float rounded(float value) {
 
 bool MaterialRegistry::save(const std::string &path, std::string &error) const {
 	Json list = Json::array();
-	for (const std::unique_ptr<Substance> &material : _materials) {
-		const Substance::Properties &p = material->getProperties();
+	for (std::size_t i = 0; i < _materials.size(); ++i) {
+		const Substance::Properties &p = _materials[i]->getProperties();
 		Json						 json = Json::object();
 		json["name"] = p.name;
 		json["class"] = kindKey(p.kind);
@@ -373,6 +449,15 @@ bool MaterialRegistry::save(const std::string &path, std::string &error) const {
 		json["conductivity"] = rounded(p.conductivity);
 		json["heatCapacity"] = rounded(p.heatCapacity);
 		if (p.heatSource) json["heatSource"] = true;
+		json["repulsion"] = rounded(p.repulsion);
+		json["cohesion"] = rounded(p.cohesion);
+		json["range"] = rounded(p.range);
+		if (i < _mixMaps.size() && !_mixMaps[i].empty()) {
+			Json mix = Json::object();
+			for (const auto &[name, value] : _mixMaps[i])
+				mix[name] = rounded(value);
+			json["mix"] = mix;
+		}
 		list.push_back(json);
 	}
 	const std::string temporary = path + ".tmp";
