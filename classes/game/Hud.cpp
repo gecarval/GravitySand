@@ -152,22 +152,43 @@ std::string Hud::stateText(const Frame &frame) const {
 	return text;
 }
 
-// Which path evaluated the gravity field, and why it isn't the GPU.
-std::string Hud::computeText(const Frame &frame) const {
-	if (!frame.world.isFieldMode())
-		return std::string("Compute: CPU (GPU compute ") +
-			   (frame.gpuCompute ? "available)" : "unavailable)");
-	const World::ComputeStatus &status = frame.world.getComputeStatus();
-	std::string text = TextFormat("Compute: %s, %zu samples in %.2f ms",
-								  status.reason.c_str(), status.samples,
-								  status.ms);
-	if (!frame.gpuCompute)
-		text += " (no GPU compute)";
-	else if (!frame.gpuError.empty())
-		text += " (" + frame.gpuError + ")";
-	if (frame.settings.debug.compareCompute)
-		text += TextFormat(", CPU/GPU diff %.4f%%", status.compareError * 100.0f);
-	return text;
+// One line per simulation: which path ran it, and why it isn't the GPU.
+std::vector<std::string> Hud::computeLines(const Frame &frame) const {
+	const World::ComputeStatus	&status = frame.world.getComputeStatus();
+	const Settings::ComputeModes &modes = frame.settings.compute;
+	const World::Timings		&timings = frame.world.getTimings();
+	std::vector<std::string>	 lines;
+	std::string					 gpu = frame.gpuCompute
+											   ? "Compute: GPU available"
+											   : "Compute: no GPU compute";
+	if (frame.gpuCompute && !frame.gpuError.empty())
+		gpu += " (" + frame.gpuError + ")";
+	lines.push_back(gpu);
+	if (frame.world.isFieldMode()) {
+		std::string field = TextFormat("Gravity field: %s, %zu samples in %.2f ms",
+									   status.reason.c_str(), status.samples,
+									   status.ms);
+		if (modes.compareGravity)
+			field += TextFormat(", CPU/GPU diff %.4f%%",
+								status.compareError * 100.0f);
+		lines.push_back(field);
+		if (frame.settings.gravity.nbody)
+			lines.push_back("Gravity tree: " + status.treeReason);
+	} else {
+		lines.push_back("Gravity field: none (uniform gravity only)");
+	}
+	std::string heat = TextFormat("Heat: %s, %zu particles in %.2f ms",
+								  status.heatReason.c_str(),
+								  status.heatParticles, status.heatMs);
+	if (modes.compareHeat)
+		heat += TextFormat(", CPU/GPU max diff %.3f C", status.heatCompare);
+	lines.push_back(heat);
+	lines.push_back(TextFormat("Scan: %s, %.2f ms", status.scanReason.c_str(),
+							   timings.scan));
+	lines.push_back(TextFormat("Reactions: %s, %.2f ms",
+							   status.reactionsReason.c_str(),
+							   timings.reactions));
+	return lines;
 }
 
 std::string Hud::gravityText(const Frame &frame) const {
@@ -220,7 +241,7 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 							  static_cast<int>(config.height))
 				 : TextFormat("World: Infinite, chunks of %d",
 							  config.getChunkCells());
-	const std::vector<std::string> lines = {
+	std::vector<std::string> lines = {
 		TextFormat("FPS %d (%.1f ms)", GetFPS(), GetFrameTime() * 1000.0f),
 		TextFormat("Sim %.2f ms, %d ticks this frame", frame.clock.getSimMs(),
 				   frame.clock.getLastSteps()),
@@ -245,15 +266,6 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 			: std::string("Temperatures OK"),
 		world,
 		TextFormat("Seed %d", static_cast<int>(config.seed)),
-		computeText(frame),
-		TextFormat("Heat: %s, %zu particles in %.2f ms%s",
-				   frame.world.getComputeStatus().heatReason.c_str(),
-				   frame.world.getComputeStatus().heatParticles,
-				   frame.world.getComputeStatus().heatMs,
-				   frame.settings.debug.compareCompute
-					   ? TextFormat(", CPU/GPU max diff %.3f C",
-									frame.world.getComputeStatus().heatCompare)
-					   : ""),
 		TextFormat("Tick %.2f ms: gravity %.2f scan %.2f heat %.2f "
 				   "reactions %.2f settle %.2f",
 				   frame.world.getTimings().total,
@@ -269,6 +281,8 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 				   frame.settings.keys.spec(Keymap::Action::QuickSave).c_str(),
 				   frame.settings.keys.spec(Keymap::Action::QuickLoad).c_str()),
 	};
+	const std::vector<std::string> compute = computeLines(frame);
+	lines.insert(lines.end() - 2, compute.begin(), compute.end());
 	int width = 0;
 	for (const std::string &line : lines)
 		width = std::max(width, MeasureText(line.c_str(), _fontSize));

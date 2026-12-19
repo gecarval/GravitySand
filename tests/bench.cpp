@@ -30,7 +30,7 @@ static Result measure(std::size_t target, Settings::Compute mode, GpuGravity *gp
 	s.gravity.nbody = true;
 	s.thermal.enabled = false;
 	s.thermal.reactions = false;
-	s.debug.compute = static_cast<std::size_t>(mode);
+	s.compute.gravityField = s.compute.gravityTree = s.compute.heat = static_cast<std::size_t>(mode);
 	s.time.threads = static_cast<float>(threads);
 	World w(s.world, m);
 	if (gpu) w.setFieldEvaluator(gpu);
@@ -74,7 +74,7 @@ static double heatOnly(std::size_t target, Settings::Compute mode, GpuHeat *gpu,
 	s.world.maxParticles = 4000000;
 	s.gravity.uniform = false;
 	s.thermal.reactions = false;
-	s.debug.compute = static_cast<std::size_t>(mode);
+	s.compute.gravityField = s.compute.gravityTree = s.compute.heat = static_cast<std::size_t>(mode);
 	s.time.threads = static_cast<float>(threads);
 	World w(s.world, m);
 	if (gpu) w.setHeatEvaluator(gpu);

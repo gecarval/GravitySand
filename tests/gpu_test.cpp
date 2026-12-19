@@ -81,7 +81,7 @@ int main() {
 		Settings		 s;
 		s.world.width = 256; s.world.height = 256; s.world.preset = 0;
 		s.gravity.uniform = false; s.gravity.nbody = true;
-		s.debug.compute = 2; s.debug.compareCompute = true;
+		s.compute.gravityField = s.compute.gravityTree = s.compute.heat = 2; s.compute.compareGravity = s.compute.compareHeat = true;
 		World w(s.world, m);
 		w.setFieldEvaluator(&gpu);
 		const std::size_t sand = m.find("Sand"), stone = m.find("Stone");
@@ -113,7 +113,7 @@ int main() {
 		MaterialRegistry m;
 		Settings		 s;
 		s.world.width = 256; s.world.height = 256; s.world.preset = 0;
-		s.gravity.uniform = false; s.gravity.nbody = true; s.debug.compute = 2;
+		s.gravity.uniform = false; s.gravity.nbody = true; s.compute.gravityField = s.compute.gravityTree = 2;
 		World w(s.world, m);
 		w.setFieldEvaluator(&small);
 		for (int y = 100; y < 140; ++y)
@@ -123,9 +123,35 @@ int main() {
 		CHECK(!w.getComputeStatus().usedGpu &&
 				  w.getComputeStatus().reason.find("SSBO") != std::string::npos,
 			  "no fallback over the SSBO limit");
-		s.debug.compute = 1;
+		s.compute.gravityField = 1;
 		w.step(1.f / 60, s);
 		CHECK(!w.getComputeStatus().usedGpu && w.getComputeStatus().reason == "CPU (chosen)", "CPU choice ignored");
+	}
+	{ // M7: the field, tree and heat switches act on their own simulation only
+		GpuHeat			 heat;
+		MaterialRegistry m;
+		const std::size_t sand = m.find("Sand"), water = m.find("Water");
+		const auto run = [&](std::size_t field, std::size_t tree, std::size_t heatMode) {
+			Settings s;
+			s.world.width = 256; s.world.height = 256; s.world.preset = 0;
+			s.gravity.uniform = false; s.gravity.nbody = true;
+			s.compute.gravityField = field; s.compute.gravityTree = tree; s.compute.heat = heatMode;
+			World w(s.world, m);
+			w.setFieldEvaluator(&gpu);
+			w.setHeatEvaluator(&heat);
+			for (int y = 90; y < 166; ++y)
+				for (int x = 90; x < 166; ++x) { w.spawn(y < 128 ? sand : water, x, y, false); if ((x + y) % 23 == 0) w.addHeat(x, y, 500); }
+			for (int t = 0; t < 3; ++t) w.step(1.f / 60, s);
+			const World::ComputeStatus st = w.getComputeStatus();
+			std::printf("switches field %zu tree %zu heat %zu: field \"%s\" tree \"%s\" heat \"%s\"\n", field, tree, heatMode, st.reason.c_str(), st.treeReason.c_str(), st.heatReason.c_str());
+			return st;
+		};
+		World::ComputeStatus st = run(2, 1, 1);
+		CHECK(st.usedGpu && !st.gpuTree && st.treeReason == "CPU (chosen)" && !st.heatGpu, "GPU field with the CPU tree");
+		st = run(1, 2, 2);
+		CHECK(!st.usedGpu && st.treeReason == "CPU (the field runs on the CPU)" && st.heatGpu, "CPU field, GPU heat");
+		st = run(2, 2, 1);
+		CHECK(st.usedGpu && st.gpuTree && st.treeReason == "GPU (LBVH)" && !st.heatGpu && st.heatReason == "CPU (chosen)", "GPU gravity, CPU heat");
 	}
 	{ // heat on the GPU matches the CPU pass (compare mode keeps the CPU result)
 		GpuHeat heat;
@@ -138,7 +164,7 @@ int main() {
 			s.world.width = variant == 1 ? 200 : 256; s.world.height = 192;
 			if (variant >= 1) { s.world.edgeLeft = 2; s.world.edgeRight = 2; s.world.edgeTop = 1; }
 			s.thermal.reactions = false; s.thermal.lapseRate = variant == 2 ? 0.25f : 0.0f;
-			s.debug.compute = 2; s.debug.compareCompute = true;
+			s.compute.gravityField = s.compute.gravityTree = s.compute.heat = 2; s.compute.compareGravity = s.compute.compareHeat = true;
 			s.gravity.uniform = false; // nothing moves: only heat changes
 			World w(s.world, m);
 			w.setHeatEvaluator(&heat);

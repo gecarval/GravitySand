@@ -87,7 +87,7 @@ World &World::diffuseHeat(const StepContext		&context,
 	_compute.heatCompare = 0.0f;
 	const auto heatStart = std::chrono::steady_clock::now();
 	bool	   wantGpu = false;
-	switch (_computeMode) {
+	switch (_computeModes.getHeat()) {
 	case Settings::Compute::Cpu:
 		_compute.heatReason = "CPU (chosen)";
 		break;
@@ -105,7 +105,7 @@ World &World::diffuseHeat(const StepContext		&context,
 	std::vector<float>		  gpuResult;
 	std::vector<std::int32_t> compact;
 	bool					  gpuDone = false;
-	if ((wantGpu || _compareCompute) && _heatEvaluator != nullptr &&
+	if ((wantGpu || _computeModes.compareHeat) && _heatEvaluator != nullptr &&
 		processed > 0) {
 		// Sources and broken values first, as the CPU pass does.
 		for (Chunk *chunk : chunks)
@@ -183,7 +183,7 @@ World &World::diffuseHeat(const StepContext		&context,
 		gpuDone = _heatEvaluator->diffuse(job, gpuResult, reason);
 		if (!gpuDone && wantGpu) _compute.heatReason = "CPU (GPU failed: " + reason + ")";
 	}
-	if (gpuDone && wantGpu && !_compareCompute) {
+	if (gpuDone && wantGpu && !_computeModes.compareHeat) {
 		_compute.heatGpu = true;
 		_compute.heatReason = "GPU";
 #pragma omp parallel for schedule(dynamic, 4) num_threads(_scanThreads)
@@ -204,7 +204,7 @@ World &World::diffuseHeat(const StepContext		&context,
 							  .count();
 		return finishHeat(chunks, change, showHeat);
 	}
-	if (wantGpu && _compareCompute && gpuDone) {
+	if (wantGpu && _computeModes.compareHeat && gpuDone) {
 		_compute.heatGpu = true;
 		_compute.heatReason = "GPU (compare: CPU result kept)";
 	}
@@ -317,7 +317,7 @@ World &World::diffuseHeat(const StepContext		&context,
 		}
 	}
 	_clamped += clamped;
-	if (_compareCompute && gpuDone) {
+	if (_computeModes.compareHeat && gpuDone) {
 		float worst = 0.0f;
 		for (const Chunk *chunk : chunks)
 			for (const std::int32_t cell : chunk->cells)

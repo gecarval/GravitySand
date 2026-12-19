@@ -123,7 +123,7 @@ World &World::evaluateFields() {
 	// uses it for enough samples.
 	_compute.usedGpu = false;
 	bool wantGpu = false;
-	switch (_computeMode) {
+	switch (_computeModes.getGravityField()) {
 	case Settings::Compute::Cpu:
 		_compute.reason = "CPU (chosen)";
 		break;
@@ -142,7 +142,7 @@ World &World::evaluateFields() {
 	}
 	if (wantGpu && _evaluator == nullptr)
 		_compute.reason = "CPU (GPU unavailable)";
-	if ((wantGpu || _compareCompute) && _evaluator != nullptr && count > 0) {
+	if ((wantGpu || _computeModes.compareGravity) && _evaluator != nullptr && count > 0) {
 		const double originX = _gpuTree ? _treeOriginX : _gravity.getOriginX();
 		const double originY = _gpuTree ? _treeOriginY : _gravity.getOriginY();
 		std::vector<FieldEvaluator::Point> points(count);
@@ -167,16 +167,20 @@ World &World::evaluateFields() {
 			if (wantGpu) _compute.reason = "CPU (GPU failed: " + reason + ")";
 		}
 	}
-	if ((!_compute.usedGpu || _compareCompute) && !_cpuTreeBuilt) {
+	if ((!_compute.usedGpu || _computeModes.compareGravity) && !_cpuTreeBuilt) {
 		_gravity.build(_masses, _attractors, _params);
 		_cpuTreeBuilt = true;
 	}
 	_compute.gpuTree = _compute.usedGpu && _gpuTree;
-	if (!_compute.usedGpu || _compareCompute) runCpu();
+	if (_compute.gpuTree)
+		_compute.treeReason = "GPU (LBVH)";
+	else if (_gpuTree)
+		_compute.treeReason = "CPU (the field ran on the CPU)";
+	if (!_compute.usedGpu || _computeModes.compareGravity) runCpu();
 	// Compare mode: the largest difference between the two, relative to the
 	// RMS pull, so it reads the same at any G.
 	_compute.compareError = 0.0f;
-	if (_compareCompute && !gpu.empty() && gpu.size() == cpu.size()) {
+	if (_computeModes.compareGravity && !gpu.empty() && gpu.size() == cpu.size()) {
 		double rms = 0.0;
 		double worst = 0.0;
 		for (const GravityField::Sample &sample : cpu)
@@ -306,11 +310,28 @@ World &World::prepareGravity(const Settings &settings) {
 	// With the GPU path and enough masses the GPU builds the tree itself;
 	// the CPU tree is only built when something needs it (compare mode,
 	// the tree overlays, or a GPU failure).
-	_gpuTree = gravity.nbody && _evaluator != nullptr && !_masses.empty() &&
-			   (_computeMode == Settings::Compute::Gpu ||
-				(_computeMode == Settings::Compute::Auto &&
-				 _masses.size() >= _gpuMinMasses));
-	const bool needCpuTree = !_gpuTree || _compareCompute ||
+	// The GPU tree is only walked by the GPU field, so a CPU field needs
+	// the CPU tree whatever the tree setting says.
+	const Settings::Compute treeMode = _computeModes.getGravityTree();
+	const Settings::Compute fieldMode = _computeModes.getGravityField();
+	_gpuTree = false;
+	if (!gravity.nbody || _masses.empty())
+		_compute.treeReason = "CPU (no masses)";
+	else if (treeMode == Settings::Compute::Cpu)
+		_compute.treeReason = "CPU (chosen)";
+	else if (_evaluator == nullptr)
+		_compute.treeReason = treeMode == Settings::Compute::Auto
+								  ? "CPU (auto: no GPU compute)"
+								  : "CPU (GPU unavailable)";
+	else if (fieldMode == Settings::Compute::Cpu)
+		_compute.treeReason = "CPU (the field runs on the CPU)";
+	else if (treeMode == Settings::Compute::Auto &&
+			 _masses.size() < _gpuMinMasses)
+		_compute.treeReason =
+			"CPU (auto: under " + std::to_string(_gpuMinMasses) + " masses)";
+	else
+		_gpuTree = true;
+	const bool needCpuTree = !_gpuTree || _computeModes.compareGravity ||
 							 settings.render.showTree ||
 							 settings.render.showMassCentres;
 	if (_gpuTree) {

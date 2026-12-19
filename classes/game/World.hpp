@@ -73,6 +73,9 @@ class World : public Object {
 		std::size_t heatParticles = 0;
 		float		heatMs = 0.0f;
 		float		heatCompare = 0.0f;
+		std::string treeReason = "CPU";
+		std::string scanReason = "CPU";
+		std::string reactionsReason = "CPU";
 	};
 
 	// Everything a world file holds. Particles refer to materials by index
@@ -165,8 +168,7 @@ class World : public Object {
 	FieldEvaluator									   *_evaluator;
 	HeatEvaluator									   *_heatEvaluator;
 	ComputeStatus										_compute;
-	Settings::Compute									_computeMode;
-	bool												_compareCompute;
+	Settings::ComputeModes								_computeModes;
 	bool												_gpuTree;
 	bool												_cpuTreeBuilt;
 	double												_treeOriginX;

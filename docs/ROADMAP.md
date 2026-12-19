@@ -696,46 +696,48 @@ Liquids:
 - Viscosity is `fluidity` and `friction` together. Nothing holds liquid
   together, so a drop in the air is a single cell.
 
-## M7: A compute switch per simulation
+## M7: A compute switch per simulation ✅
 
-Goal: every simulation has its own Auto / CPU / GPU choice, its own status
-and its own compare mode, instead of one shared switch.
+**Done**
+- [x] `Settings::ComputeModes` (section `compute`): one Auto / CPU / GPU
+      choice each for the gravity field, the gravity tree build, heat, the
+      falling-sand scan and reactions, and a compare toggle each for gravity
+      and heat. `World` copies them in `contextFor()` every tick
+      (`_computeModes`), and each pass reads only its own switch.
+- [x] The tree switch on its own: the GPU tree (LBVH) is only walked by the
+      GPU field, so with the field on the CPU the tree is built on the CPU
+      and says so. A GPU field can walk a CPU-built tree.
+- [x] `ComputeStatus` has a reason for every simulation: `reason` (field),
+      `treeReason`, `heatReason`, `scanReason`, `reactionsReason`. The scan
+      and reactions have no GPU path yet: Auto says "CPU (auto: no GPU path
+      yet)", picking GPU says "CPU (no GPU path yet)".
+- [x] Auto thresholds stay per simulation: the field from 2048 samples, the
+      GPU tree from 16k masses, heat always on the CPU (GPU heat is slower at
+      every size, see the README).
+- [x] Migration: an old `settings.json` with `debug.compute` /
+      `debug.compareCompute` sets the field, tree and heat switches and both
+      compare toggles, without warnings; the next save writes only the new
+      form. A file that already has a `compute` section ignores the old keys.
 
-Today one setting, `debug.compute` ("Compute (gravity field)" in the Debug
-tab), drives the gravity field walk, the GPU tree build and heat together.
+**UI/UX**: new Compute tab (between Brush and Debug); the Debug tab keeps
+only the overlay and status bar toggles. The overlay shows whether GPU
+compute is available, then one line per simulation: gravity field (path,
+samples, ms, compare difference), gravity tree (n-body only), heat (path,
+particles, ms, compare difference), scan (path, ms), reactions (path, ms).
+Changing a compute switch doesn't wake the world (it's not physics).
 
-| Simulation          | CPU | GPU today                  | GPU planned |
-|---------------------|-----|----------------------------|-------------|
-| Gravity field walk  | yes | yes (`GpuGravity`)         | —           |
-| Gravity tree build  | yes | yes (`GpuTree`, LBVH)      | —           |
-| Heat                | yes | yes (`GpuHeat`)            | —           |
-| Liquids (forces + pressure) | M11 | no             | M13         |
-| Gases (forces)      | M12 | no                         | M13         |
-| Falling-sand scan   | yes | no                         | maybe later (M5 note) |
-| Reactions           | yes | no                         | no          |
-| Body motion (M8)    | M8  | no                         | no          |
+**Edge cases handled** (tests): the old key migrates once and never
+overrides a new section; compute settings stay out of world files and
+world-only loads; on the CPU, every combination of switches gives the same
+world, bit for bit (`make test`); with the GPU (`make gputest`), GPU field
+with CPU tree, CPU field with GPU heat, and GPU gravity with CPU heat each
+run the chosen paths and report them.
 
-Tasks
-- [ ] A "Compute" tab (moved out of Debug) with one Auto / CPU / GPU choice
-      per row of the table, and one "compare CPU and GPU" toggle per
-      simulation that has both.
-- [ ] A simulation without a GPU path shows "CPU (no GPU path yet)". If
-      GPU is picked anyway it falls back to the CPU with the reason, as the
-      gravity field does now.
-- [ ] Auto has its own threshold per simulation, taken from `make bench`
-      (the field from 2048 samples as now; heat stays on the CPU, since GPU
-      heat was slower at every size; liquids and gases set theirs in M13).
-- [ ] `World` reads every mode in `contextFor()` each tick (the existing
-      rule), one field per simulation in `ComputeStatus`: path, reason,
-      size, ms, compare difference. The overlay shows one line per
-      simulation.
-- [ ] Settings: `compute.gravityField`, `compute.gravityTree`,
-      `compute.heat`, `compute.liquids`, `compute.gases`, `compute.scan`,
-      ... The old `debug.compute` value is read once into all of them when
-      it is present. These are viewer settings: not stored in world files.
-- [ ] Tests: each switch changes only its own simulation; the CPU result of
-      a simulation doesn't depend on another simulation's switch; `make
-      gputest` covers CPU vs GPU per simulation; the old key migrates.
+**Notes**
+- Liquids, gases and body motion get their rows in the milestones that add
+  them (M8, M11, M12), so the tab never shows a switch that does nothing.
+- The scan and reactions switches only report for now; they become real
+  when a GPU path exists.
 
 ## M8: N-body bodies attract each other
 

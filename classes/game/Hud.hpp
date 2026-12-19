@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Debug overlay (top right) and status bar (bottom) drawn over the world.
 class Hud : public Object {
@@ -39,7 +40,7 @@ class Hud : public Object {
 	std::string stateText(const Frame &frame) const;
 	std::string reactionText(const Frame &frame) const;
 	std::string gravityText(const Frame &frame) const;
-	std::string computeText(const Frame &frame) const;
+	std::vector<std::string> computeLines(const Frame &frame) const;
 	const Hud  &drawOverlay(const Frame &frame) const;
 	const Hud  &drawStatusBar(const Frame &frame) const;
 	const Hud  &drawLegend(const Frame &frame) const;

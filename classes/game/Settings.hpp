@@ -127,13 +127,27 @@ class Settings : public Object {
 
 	enum class Compute : std::size_t { Auto, Cpu, Gpu };
 
-	struct Debug {
-		bool		overlay = true;
-		bool		statusBar = true;
-		std::size_t compute = 0;
-		bool		compareCompute = false;
+	// One Auto / CPU / GPU choice per simulation. Viewer settings: world
+	// files don't carry them.
+	struct ComputeModes {
+		std::size_t gravityField = 0;
+		std::size_t gravityTree = 0;
+		std::size_t heat = 0;
+		std::size_t scan = 0;
+		std::size_t reactions = 0;
+		bool		compareGravity = false;
+		bool		compareHeat = false;
 
-		Compute getCompute() const noexcept;
+		Compute getGravityField() const noexcept;
+		Compute getGravityTree() const noexcept;
+		Compute getHeat() const noexcept;
+		Compute getScan() const noexcept;
+		Compute getReactions() const noexcept;
+	};
+
+	struct Debug {
+		bool overlay = true;
+		bool statusBar = true;
 	};
 
 	struct Entry {
@@ -184,6 +198,7 @@ class Settings : public Object {
 	Thermal	   thermal;
 	Render	   render;
 	Brush	brush;
+	ComputeModes compute;
 	Debug	debug;
 	Keymap	keys;
 

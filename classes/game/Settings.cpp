@@ -35,8 +35,24 @@ Settings::BrushTool Settings::Brush::getTool() const noexcept {
 	return static_cast<BrushTool>(tool);
 }
 
-Settings::Compute Settings::Debug::getCompute() const noexcept {
-	return static_cast<Compute>(compute);
+Settings::Compute Settings::ComputeModes::getGravityField() const noexcept {
+	return static_cast<Compute>(gravityField);
+}
+
+Settings::Compute Settings::ComputeModes::getGravityTree() const noexcept {
+	return static_cast<Compute>(gravityTree);
+}
+
+Settings::Compute Settings::ComputeModes::getHeat() const noexcept {
+	return static_cast<Compute>(heat);
+}
+
+Settings::Compute Settings::ComputeModes::getScan() const noexcept {
+	return static_cast<Compute>(scan);
+}
+
+Settings::Compute Settings::ComputeModes::getReactions() const noexcept {
+	return static_cast<Compute>(reactions);
 }
 
 int Settings::World::getChunkCells() const noexcept {
@@ -201,13 +217,26 @@ Settings::Settings() {
 	number(brushSection, "heatRate", "Heat / cool rate (C per second)",
 		   brush.heatRate, 10, 5000, 10);
 
+	const std::vector<std::string> paths = {"Auto", "CPU", "GPU"};
+	Section &computeSection = addSection("compute", "Compute");
+	choice(computeSection, "gravityField", "Gravity field", compute.gravityField,
+		   paths);
+	choice(computeSection, "gravityTree", "Gravity tree build",
+		   compute.gravityTree, paths);
+	choice(computeSection, "heat", "Heat", compute.heat, paths);
+	choice(computeSection, "scan", "Falling-sand scan (no GPU path yet)",
+		   compute.scan, paths);
+	choice(computeSection, "reactions", "Reactions (no GPU path yet)",
+		   compute.reactions, paths);
+	toggle(computeSection, "compareGravity",
+		   "Compare gravity on CPU and GPU every tick (slow)",
+		   compute.compareGravity);
+	toggle(computeSection, "compareHeat",
+		   "Compare heat on CPU and GPU every tick (slow)", compute.compareHeat);
+
 	Section &debugSection = addSection("debug", "Debug");
 	toggle(debugSection, "overlay", "Debug overlay (F3)", debug.overlay);
 	toggle(debugSection, "statusBar", "Status bar", debug.statusBar);
-	choice(debugSection, "compute", "Compute (gravity field)", debug.compute,
-		   {"Auto", "CPU", "GPU"});
-	toggle(debugSection, "compareCompute",
-		   "Compare CPU and GPU every tick (slow)", debug.compareCompute);
 }
 
 Settings::Section &Settings::addSection(const std::string &key,
@@ -473,6 +502,16 @@ Settings::LoadResult Settings::loadText(const std::string			   &text,
 		return result;
 	}
 	result.parsed = true;
+	// Before the per-simulation switches, "debug.compute" and
+	// "debug.compareCompute" drove gravity and heat together.
+	Json legacy = Json::object();
+	if (wanted(only, "debug") && json.contains("debug") &&
+		json["debug"].is_object())
+		for (const char *old : {"compute", "compareCompute"})
+			if (json["debug"].contains(old)) {
+				legacy[old] = json["debug"][old];
+				json["debug"].erase(old);
+			}
 	for (const auto &[key, values] : json.items()) {
 		if (!wanted(only, key)) continue;
 		if (key == "keys") {
@@ -484,6 +523,19 @@ Settings::LoadResult Settings::loadText(const std::string			   &text,
 			result.warnings.push_back(key + ": unknown section, ignored");
 		else
 			readSection(*section, values, result.warnings);
+	}
+	if (!legacy.empty() && !json.contains("compute") && wanted(only, "compute")) {
+		Section &section = *findSection("compute");
+		const std::pair<const char *, const char *> moves[] = {
+			{"compute", "gravityField"},
+			{"compute", "gravityTree"},
+			{"compute", "heat"},
+			{"compareCompute", "compareGravity"},
+			{"compareCompute", "compareHeat"}};
+		for (const auto &[from, to] : moves)
+			if (legacy.contains(from))
+				readEntry(*::findEntry(section, to), legacy[from],
+						  std::string("debug.") + from, result.warnings);
 	}
 	notify(nullptr);
 	return result;

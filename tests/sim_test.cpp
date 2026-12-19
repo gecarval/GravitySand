@@ -481,6 +481,41 @@ int main() {
 	m3(m);
 	m4(m);
 	m6(m);
+	{ // M7: the old single switch migrates to every simulation it drove, once
+	  Settings t;
+	  Settings::LoadResult r = t.loadText(R"({"debug": {"overlay": false, "compute": "GPU", "compareCompute": true}})");
+	  printf("compute migration: field %zu tree %zu heat %zu scan %zu, compare %d/%d, %zu warnings\n", t.compute.gravityField, t.compute.gravityTree, t.compute.heat, t.compute.scan, t.compute.compareGravity, t.compute.compareHeat, r.warnings.size());
+	  CHECK(t.compute.gravityField == 2 && t.compute.gravityTree == 2 && t.compute.heat == 2 && t.compute.scan == 0 && t.compute.reactions == 0, "old compute key not migrated");
+	  CHECK(t.compute.compareGravity && t.compute.compareHeat && !t.debug.overlay && r.warnings.empty(), "old compare key not migrated");
+	  const std::string saved = t.dumpText();
+	  CHECK(saved.find("\"gravityField\": \"GPU\"") != std::string::npos && saved.find("compareCompute") == std::string::npos, "migrated settings not saved in the new form");
+	  Settings u; u.loadText(R"({"debug": {"compute": "GPU"}, "compute": {"heat": "CPU"}})");
+	  CHECK(u.compute.gravityField == 0 && u.compute.heat == 1, "old key overrode the new section");
+	  Settings v; v.loadText(t.dumpText({"world"}), {"world"});
+	  CHECK(v.compute.gravityField == 0, "compute settings leaked into a world-only load"); }
+	{ // M7: each switch only changes its own simulation, and says why it is on the CPU
+	  MaterialRegistry mm; ReactionTable table(mm);
+	  const size_t sandM = mm.find("Sand"), lavaM = mm.find("Lava"), waterM = mm.find("Water");
+	  unsigned long long first = 0;
+	  for (int variant = 0; variant < 4; ++variant) {
+		  Settings t; t.world.width = 128; t.world.height = 128; t.world.preset = 0;
+		  t.gravity.nbody = true; t.gravity.uniform = false;
+		  t.compute.gravityField = variant == 1 ? 1 : 0;
+		  t.compute.gravityTree = variant == 2 ? 2 : 0;
+		  t.compute.heat = variant == 3 ? 1 : 0;
+		  t.compute.scan = variant == 3 ? 2 : variant == 1 ? 1 : 0;
+		  t.compute.reactions = variant == 2 ? 2 : 0;
+		  World w(t.world, mm, &table);
+		  for (int y = 40; y < 90; ++y) for (int x = 40; x < 90; ++x) w.spawn(y < 60 ? waterM : y < 80 ? sandM : lavaM, x, y, false);
+		  for (int tick = 0; tick < 200; ++tick) w.step(1.f / 60, t);
+		  const World::ComputeStatus &st = w.getComputeStatus();
+		  printf("compute variant %d: field \"%s\" tree \"%s\" heat \"%s\" scan \"%s\" reactions \"%s\"\n", variant, st.reason.c_str(), st.treeReason.c_str(), st.heatReason.c_str(), st.scanReason.c_str(), st.reactionsReason.c_str());
+		  if (variant == 0) first = hash(w);
+		  CHECK(hash(w) == first, "compute variant %d changed a CPU result", variant);
+		  if (variant == 1) CHECK(st.reason == "CPU (chosen)" && st.scanReason == "CPU (chosen)", "CPU choice not reported");
+		  if (variant == 2) CHECK(st.treeReason == "CPU (GPU unavailable)" && st.reactionsReason == "CPU (no GPU path yet)", "GPU fallback not reported");
+		  if (variant == 3) CHECK(st.heatReason == "CPU (chosen)" && st.scanReason == "CPU (no GPU path yet)", "heat or scan reason wrong");
+	  } }
 	printf(fails ? "%d FAILURES\n" : "all ok\n", fails);
 	return fails != 0;
 }

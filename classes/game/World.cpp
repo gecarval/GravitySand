@@ -20,6 +20,18 @@ static std::uint64_t nextGeneration() noexcept {
 
 static const raylib::Color worldColor(8, 10, 32, 255);
 
+static std::string cpuOnlyReason(Settings::Compute mode) {
+	switch (mode) {
+	case Settings::Compute::Cpu:
+		return "CPU (chosen)";
+	case Settings::Compute::Gpu:
+		return "CPU (no GPU path yet)";
+	case Settings::Compute::Auto:
+		break;
+	}
+	return "CPU (auto: no GPU path yet)";
+}
+
 World::World(const Settings::World &config, const MaterialRegistry &materials,
 			 const ReactionTable *reactions)
 	: _config(config), _materials(materials), _reactions(reactions),
@@ -35,7 +47,7 @@ World::World(const Settings::World &config, const MaterialRegistry &materials,
 	  _uniformStrength(0.0f), _uniformDown(2), _gMin(0.0f),
 	  _phiSurface(0.0f), _gSurface(0.0f), _tick(0), _fieldEvaluations(0), _gravityMs(0.0f),
 	  _blocks(config.getChunkCells() / _blockSize), _evaluator(nullptr), _heatEvaluator(nullptr),
-	  _computeMode(Settings::Compute::Auto), _compareCompute(false), _gpuTree(false), _cpuTreeBuilt(false),
+	  _computeModes(), _gpuTree(false), _cpuTreeBuilt(false),
 	  _treeOriginX(0.0), _treeOriginY(0.0),
 	  _recording(false), _tracked(npos), _farLimit(1 << 20), _scanThreads(1),
 	  _scanParallel(false) {
@@ -643,8 +655,9 @@ StepContext World::contextFor(float dt, const Settings &settings) {
 	context.bandThickness = settings.atmosphere.bandThickness;
 	_hasDown = false;
 	_gMin = gravity.minimum;
-	_computeMode = settings.debug.getCompute();
-	_compareCompute = settings.debug.compareCompute;
+	_computeModes = settings.compute;
+	_compute.scanReason = cpuOnlyReason(_computeModes.getScan());
+	_compute.reactionsReason = cpuOnlyReason(_computeModes.getReactions());
 	_uniformOn = gravity.uniform && gravity.uniformStrength > 0.0f;
 	_uniformX = 0.0f;
 	_uniformY = 0.0f;

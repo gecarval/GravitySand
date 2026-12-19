@@ -113,7 +113,9 @@ GPU
   uniforms, never use `.length()` of an SSBO array.
 - `GravityField::Node` (44 bytes) is uploaded as is; keep the
   `static_assert` and the GLSL struct in step.
-- The compute mode is read in `contextFor()` every tick.
+- The compute modes (`Settings::ComputeModes`, one per simulation) are
+  read in `contextFor()` every tick. A new simulation gets its own switch
+  and its own reason in `ComputeStatus`; never reuse another one's.
 - The GPU tree (LBVH) differs from the CPU quadtree by the Barnes–Hut error
   (~1–5%), not by rounding; compare-mode thresholds must allow that.
 
@@ -140,8 +142,8 @@ Build
 
 ## Next steps (pick one)
 
-- Part 2 of `docs/ROADMAP.md` (M7–M14): M7 first (an Auto / CPU / GPU
-  switch per simulation), then M8 (n-body bodies don't attract each other;
+- Part 2 of `docs/ROADMAP.md` (M7–M14): M7 (a compute switch per
+  simulation) is done; next is M8 (n-body bodies don't attract each other;
   the causes are listed there), then short-range
   neighbour forces (repulsion and a weak attraction, per-material values,
   plus a small `mix` exception table, e.g. oil and water) for liquids and gases on the grid particles.
