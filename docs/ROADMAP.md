@@ -906,9 +906,21 @@ Tasks
 - [x] Surface level: `findSurfacePotential` (sorting every ground block)
       runs every 10 ticks instead of every tick; height tests identical.
       Gravity phase 8.7 -> 5.8 ms (solids).
-- [ ] Tree build: the CPU quadtree is built by inserting each mass (2.4
-      ms for 25k masses, serial). A Morton-sorted build or a refit of last
-      tick's tree; the GPU's node layout must stay the same.
+- [x] Tree build: the CPU quadtree is built top-down by partitioning
+      the masses into quadrants (was one insertion per mass from the
+      root); same shape, node layout and Barnes-Hut errors. Gravity phase
+      5.9 -> 5.2 ms (solids).
+- [x] Drawing: chunk textures are slots in 2048x2048 atlases (1024
+      chunks each) drawn grouped by atlas, so a world that fits one atlas
+      is one batch instead of one draw call per chunk; dirty chunks are
+      coloured in parallel and uploaded with `UpdateTextureRec`. Not
+      measurable headlessly (raylib needs a window): check with
+      `make run`, zoomed out on a big world, for seams between chunks.
+- [x] Frame pacing: `SimClock` stopped catching up only at
+      `maxStepsPerFrame` (8), so a world slower than real time spiralled
+      to a few fps (8 slow ticks per frame). Catching up now stops after
+      one tick period of real time per frame (at least one tick); the
+      world runs in slow motion, the HUD shows "behind".
 - [ ] Block masses: update them on `place` / `unplace` instead of summing
       awake chunks every tick.
 - [x] Memory order: every 120 ticks (16k+ particles) the particle array
@@ -928,9 +940,9 @@ ticks; worst = slowest tick):
 
 | Scene | baseline | now | gravity | bodies | scan | heat | worst |
 |---|---|---|---|---|---|---|---|
-| solids 396k | 64.2 | 20.3 | 15.9 → 5.9 | 30.8 → 3.5 | 13.8 → 9.1 | 3.6 → 1.8 | 115 → 51 |
-| mixed 435k | 105.9 | 47.6 | 15.5 → 5.0 | 18.2 → 2.4 | 59.0 → 31.9 | 13.1 → 8.2 | 67 |
-| gas 464k | 28.9 | 17.9 | 7.1 → 2.7 | 2.9 → 1.3 | 6.3 → 5.1 | 12.5 → 8.6 | 33 |
+| solids 396k | 64.2 | 20.2 | 15.9 → 5.2 | 30.8 → 3.4 | 13.8 → 9.5 | 3.6 → 2.0 | 115 → 50 |
+| mixed 435k | 105.9 | 46.9 | 15.5 → 4.4 | 18.2 → 2.2 | 59.0 → 32.7 | 13.1 → 7.5 | 68 |
+| gas 464k | 28.9 | 17.9 | 7.1 → 2.7 | 2.9 → 1.3 | 6.3 → 5.5 | 12.5 → 8.3 | 34 |
 
 What is left is spread thin: the mixed scene's scan is a vapour cloud
 falling onto a planet, its cost split over `displace`, `resolve`,
