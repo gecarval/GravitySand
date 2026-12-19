@@ -139,3 +139,28 @@ bench:
 	./bench
 
 .PHONY: bench
+
+# N-body performance scenes (M8.5), ms per tick by phase: `make scenes`.
+SCENES_SRC = ./tests/scenes.cpp $(filter-out ./tests/sim_test.cpp,$(TEST_SRC))
+
+scenes:
+	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) $(SCENES_SRC) -o scenes $(LIBS)
+	./scenes
+
+# The same scenes under callgrind, single-threaded, about 45k particles each:
+# `make profile` prints the most expensive functions inside World::step.
+profile:
+	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) $(SCENES_SRC) -o scenes $(LIBS)
+	for scene in solids mixed gas; do \
+		SCENES_THREADS=1 OMP_NUM_THREADS=1 valgrind --tool=callgrind \
+			--callgrind-out-file=callgrind.$$scene.out ./scenes $$scene 100 40 \
+			> /dev/null 2>&1 & \
+	done; wait
+	for scene in solids mixed gas; do \
+		echo "== $$scene (inclusive, top 25)"; \
+		callgrind_annotate --inclusive=yes callgrind.$$scene.out 2>/dev/null \
+			| grep -E '^ *[0-9,]+ \(' | grep -vE 'PROGRAM|below main|0x0|GOMP|_dl_| main ' \
+			| sed -E 's#\[/[^]]*\]##; s#\?\?\?:##' | cut -c1-110 | head -25; \
+	done
+
+.PHONY: scenes profile

@@ -14,3 +14,5 @@ gpu_test
 saves/
 *.gsnd.tmp
 sim_test_world.gsnd
+scenes
+callgrind.*.out
