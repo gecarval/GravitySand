@@ -1,13 +1,17 @@
 # Handoff: where the falling-sand engine stands
 
-Branch `feat/falling-sand-engine`. M0 to M4 from `docs/ROADMAP.md` are done;
-the roadmap has the full decisions and edge cases per milestone. Next is
-**M5: GPU path** (profile with Tracy first).
+Branch `feat/falling-sand-engine`. M0 to M5 from `docs/ROADMAP.md` are done
+(M5 without its "later" items); the roadmap has the full decisions and edge
+cases per milestone. Next is **M6: tools, persistence and polish**, or the
+M5 "later" items (GPU tree build, GPU CA, multithreaded scan).
 
 ## Run and test
 
 - `make run`: build and start. `make test`: headless simulation tests
-  (`tests/sim_test.cpp`), `make test SAN=1` with ASan/UBSan (slow, ~3 min).
+  (`tests/sim_test.cpp`), `make test SAN=1` with ASan/UBSan (slow, ~3 min);
+  `make gputest` and `make bench` use a headless EGL context
+  (`tests/HeadlessGL.hpp`), no window. `make PROFILE=1` for Tracy (do a
+  `make fclean` when switching, make doesn't track flags).
 - Config lives in `config/` (git-ignored): `settings.json` (autosaved on quit
   unless it was broken at load) and `materials.json` (written from the
   built-in defaults in `MaterialRegistry.cpp` when missing) and
@@ -112,9 +116,16 @@ the roadmap has the full decisions and edge cases per milestone. Next is
 - The Barnes–Hut accuracy test puts one mass per block, as the world does;
   random points closer than a block get merged by design.
 
-## M5 starting points
+- M5 in the game window (Compute dropdown, GPU on raylib's GL 3.3 context
+  through the ARB extensions) is untested: only the headless 4.3 context
+  ran the shader.
 
-- Profile with Tracy (zones: gravity build / field evaluation, scan, heat,
-  reactions, ground and surface percentile, texture uploads).
-- `GravityField` is already flat (nodes + child indices): upload `_nodes`
-  and the block centres to SSBOs and port `at()` to a compute shader.
+## M5 things that bit us (don't undo them)
+
+- `half` is a reserved word in GLSL; the node field is `halfSize` there.
+- GPU buffers only grow: never use `.length()` of an SSBO array for a
+  count, pass it as a uniform.
+- `GravityField::Node` is uploaded as is (44 bytes, all 4-byte members);
+  keep the `static_assert` and the GLSL struct in step.
+- `World` talks to the GPU only through `FieldEvaluator`; the simulation
+  tests build without GL.

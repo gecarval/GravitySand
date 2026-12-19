@@ -4,6 +4,7 @@
 #include "Object.hpp"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -70,11 +71,33 @@ class GravityField : public Object {
 						 const std::vector<Mass> &masses) const noexcept;
 
 	const std::vector<Node> &getNodes() const noexcept;
+	const std::vector<Mass> &getAttractors() const noexcept;
+	const Params			&getParams() const noexcept;
 	double					 getOriginX() const noexcept;
 	double					 getOriginY() const noexcept;
 	bool					 empty() const noexcept;
 
 	std::string_view className() const noexcept override;
+};
+
+static_assert(sizeof(GravityField::Node) == 44,
+			  "Node is uploaded to an std430 buffer as is");
+
+// Something that evaluates a built field at many points at once (the GPU).
+// Points are relative to the tree origin. Returns false with a reason when
+// it can't, and the caller falls back to the CPU.
+class FieldEvaluator {
+  public:
+	struct Point {
+		float x;
+		float y;
+	};
+
+	virtual ~FieldEvaluator() = default;
+	virtual bool evaluate(const GravityField					 &field,
+						  const std::vector<Point>				 &points,
+						  std::vector<GravityField::Sample>		 &samples,
+						  std::string							 &reason) = 0;
 };
 
 #endif // GRAVITYFIELD_HPP

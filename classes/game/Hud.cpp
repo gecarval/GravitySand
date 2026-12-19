@@ -32,6 +32,24 @@ std::string Hud::stateText(const Frame &frame) const {
 	return text;
 }
 
+// Which path evaluated the gravity field, and why it isn't the GPU.
+std::string Hud::computeText(const Frame &frame) const {
+	if (!frame.world.isFieldMode())
+		return std::string("Compute: CPU (GPU compute ") +
+			   (frame.gpuCompute ? "available)" : "unavailable)");
+	const World::ComputeStatus &status = frame.world.getComputeStatus();
+	std::string text = TextFormat("Compute: %s, %zu samples in %.2f ms",
+								  status.reason.c_str(), status.samples,
+								  status.ms);
+	if (!frame.gpuCompute)
+		text += " (no GPU compute)";
+	else if (!frame.gpuError.empty())
+		text += " (" + frame.gpuError + ")";
+	if (frame.settings.debug.compareCompute)
+		text += TextFormat(", CPU/GPU diff %.4f%%", status.compareError * 100.0f);
+	return text;
+}
+
 std::string Hud::gravityText(const Frame &frame) const {
 	const Settings::Gravity &gravity = frame.settings.gravity;
 	std::string				 text = "Gravity:";
@@ -104,8 +122,14 @@ const Hud &Hud::drawOverlay(const Frame &frame) const {
 			: std::string("Temperatures OK"),
 		world,
 		TextFormat("Seed %d", static_cast<int>(config.seed)),
-		std::string("Compute: CPU (GPU compute ") +
-			(frame.gpuCompute ? "available)" : "unavailable)"),
+		computeText(frame),
+		TextFormat("Tick %.2f ms: gravity %.2f scan %.2f heat %.2f "
+				   "reactions %.2f settle %.2f",
+				   frame.world.getTimings().total,
+				   frame.world.getTimings().gravity,
+				   frame.world.getTimings().scan, frame.world.getTimings().heat,
+				   frame.world.getTimings().reactions,
+				   frame.world.getTimings().settle),
 		"Space pause  . step  Tab settings  Esc menu  F3 hide  H heat  C cool",
 	};
 	int width = 0;

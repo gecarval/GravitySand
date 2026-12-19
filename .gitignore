@@ -5,3 +5,9 @@ config/settings.json
 config/settings.json.tmp
 config/materials.json
 sim_test
+lib/tracy/
+config/reactions.json
+config/reactions.json.tmp
+config/materials.json.tmp
+bench
+gpu_test

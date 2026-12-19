@@ -1,6 +1,7 @@
 #include "App.hpp"
 
 #include "GLFunctions.hpp"
+#include "Profiler.hpp"
 
 #include <cmath>
 #include <iterator>
@@ -27,6 +28,12 @@ App::App(raylib::Window &window)
 	  _pausedBeforeMenu(false),
 	  _gpuCompute(gl::load(glfwGetProcAddress)), _quit(false) {
 	SetExitKey(KEY_NULL);
+	if (_gpuCompute) {
+		_gpu = std::make_unique<GpuGravity>();
+		if (!_gpu->isReady())
+			_notes.push(Notifications::Level::Warning,
+						"GPU gravity unavailable: " + _gpu->getError());
+	}
 	buildWorldMenu();
 	loadMaterials();
 	loadReactions();
@@ -201,6 +208,7 @@ App &App::startWorld() {
 	_world.reset();
 	_world = std::make_unique<World>(_settings.world, _materials,
 									 _reactions.get());
+	if (_gpu && _gpu->isReady()) _world->setFieldEvaluator(_gpu.get());
 	_clock.reset();
 	_clock.setPaused(false);
 	_camera.fitTo(_world->getStartArea());
@@ -258,6 +266,7 @@ App &App::handleShortcuts() {
 }
 
 App &App::updateFrame() {
+	PROFILE_ZONE("App::updateFrame");
 	_notes.prune();
 	bool mouseOverUI = _panel->update(_focus);
 	if (_scene == Scene::MainMenu) {
@@ -287,6 +296,7 @@ App &App::updateFrame() {
 }
 
 App &App::drawFrame() {
+	PROFILE_ZONE("App::drawFrame");
 	BeginDrawing();
 	ClearBackground(_background);
 	if (_scene == Scene::Simulation && _world) {
@@ -296,7 +306,8 @@ App &App::drawFrame() {
 		if (!_pauseOpen) _brush.drawPreview(_camera, _settings.brush);
 		_camera.end();
 		_hud.draw(Hud::Frame{*_world, _clock, _camera, _settings,
-							 _brush.getMaterial(), _gpuCompute});
+							 _brush.getMaterial(), _gpuCompute,
+							 _gpu ? _gpu->getError() : std::string()});
 		if (!_pauseOpen) _palette->draw();
 		if (!_pauseOpen) _worldMenu.draw();
 		if (_pauseOpen) {
@@ -310,6 +321,7 @@ App &App::drawFrame() {
 	_panel->draw();
 	_notes.draw();
 	EndDrawing();
+	PROFILE_FRAME();
 	return *this;
 }
 

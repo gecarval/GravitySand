@@ -34,6 +34,10 @@ Settings::BrushTool Settings::Brush::getTool() const noexcept {
 	return static_cast<BrushTool>(tool);
 }
 
+Settings::Compute Settings::Debug::getCompute() const noexcept {
+	return static_cast<Compute>(compute);
+}
+
 int Settings::World::getChunkCells() const noexcept {
 	return chunkSizes[std::min(chunkSize, std::size(chunkSizes) - 1)];
 }
@@ -194,6 +198,10 @@ Settings::Settings() {
 	Section &debugSection = addSection("debug", "Debug");
 	toggle(debugSection, "overlay", "Debug overlay (F3)", debug.overlay);
 	toggle(debugSection, "statusBar", "Status bar", debug.statusBar);
+	choice(debugSection, "compute", "Compute (gravity field)", debug.compute,
+		   {"Auto", "CPU", "GPU"});
+	toggle(debugSection, "compareCompute",
+		   "Compare CPU and GPU every tick (slow)", debug.compareCompute);
 }
 
 Settings::Section &Settings::addSection(const std::string &key,

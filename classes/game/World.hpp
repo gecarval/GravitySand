@@ -48,6 +48,25 @@ class World : public Object {
 		bool  hasDown = false;
 	};
 
+	// Milliseconds spent in each phase of the last tick.
+	struct Timings {
+		float gravity = 0.0f;
+		float scan = 0.0f;
+		float heat = 0.0f;
+		float reactions = 0.0f;
+		float settle = 0.0f;
+		float total = 0.0f;
+	};
+
+	// Which path evaluated the gravity field last tick, and why.
+	struct ComputeStatus {
+		bool		usedGpu = false;
+		std::string reason = "CPU";
+		std::size_t samples = 0;
+		float		ms = 0.0f;
+		float		compareError = 0.0f;
+	};
+
 	static constexpr float absoluteZero = -273.15f;
 	static constexpr float maxTemperature = 100000.0f;
 
@@ -104,6 +123,11 @@ class World : public Object {
 	std::size_t											_fieldEvaluations;
 	float												_gravityMs;
 	int													_blocks;
+	Timings												_timings;
+	FieldEvaluator									   *_evaluator;
+	ComputeStatus										_compute;
+	Settings::Compute									_computeMode;
+	bool												_compareCompute;
 
 	static constexpr int   _wakeTicks = 3;
 	static constexpr int   _freeAfterTicks = 600;
@@ -122,6 +146,7 @@ class World : public Object {
 	static constexpr int		 _blockSize = 4;
 	static constexpr std::uint64_t _fieldRefreshTicks = 30;
 	static constexpr float		 _directionSlack = 7.5f;
+	static constexpr std::size_t _gpuMinSamples = 2048;
 
 	static std::uint64_t key(std::int32_t chunkX, std::int32_t chunkY) noexcept;
 	Chunk			   *findChunk(std::int32_t chunkX, std::int32_t chunkY) const;
@@ -246,6 +271,9 @@ class World : public Object {
 	std::size_t				getFieldEvaluations() const noexcept;
 	float					getGravityMs() const noexcept;
 	float					getSurfacePotential() const noexcept;
+	const Timings		   &getTimings() const noexcept;
+	World				   &setFieldEvaluator(FieldEvaluator *evaluator) noexcept;
+	const ComputeStatus	   &getComputeStatus() const noexcept;
 
 	std::string_view className() const noexcept override;
 };

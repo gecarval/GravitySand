@@ -29,6 +29,7 @@ SRC =	./classes/core/Object.cpp			\
 		./classes/game/WorldThermal.cpp		\
 		./classes/game/WorldGravity.cpp		\
 		./classes/game/GravityField.cpp		\
+		./classes/game/GpuGravity.cpp		\
 		./classes/game/ReactionTable.cpp	\
 		./classes/game/Brush.cpp			\
 		./classes/game/MaterialPalette.cpp	\
@@ -40,12 +41,23 @@ SRC =	./classes/core/Object.cpp			\
 		./classes/game/App.cpp				\
 		./srcs/main.cpp
 
+# `make PROFILE=1` builds with Tracy zones (fetched into lib/tracy on first
+# use). Connect with the Tracy profiler of the same version as TRACY_TAG.
+TRACY_TAG = v0.15.1
+TRACY_DIR = ./lib/tracy
+ifeq ($(PROFILE),1)
+CXXFLAGS += -DTRACY_ENABLE
+SRC += $(TRACY_DIR)/public/TracyClient.cpp
+TRACY_FETCH = $(TRACY_DIR)/public/TracyClient.cpp
+endif
+
 INCS = -I./classes/							\
 	   -I./classes/core/					\
 	   -I./classes/game/					\
 	   -I./classes/ui/						\
 	   -I./includes							\
-	   -I./includes/raylib/
+	   -I./includes/raylib/					\
+	   -I$(TRACY_DIR)/public
 
 LIBS = ./lib/libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11
 
@@ -58,10 +70,17 @@ RM = rm -f
 
 all: $(NAME)
 
-$(NAME): $(OBJS)
+$(TRACY_DIR)/public/TracyClient.cpp:
+	git clone --depth 1 --branch $(TRACY_TAG) https://github.com/wolfpld/tracy $(TRACY_DIR)
+
+# Tracy's own source is built without our -Werror.
+$(TRACY_DIR)/public/TracyClient.o: $(TRACY_DIR)/public/TracyClient.cpp
+	$(CXX) -O2 -g $(STDRULE) -DTRACY_ENABLE -I$(TRACY_DIR)/public -c $< -o $@
+
+$(NAME): $(TRACY_FETCH) $(OBJS)
 	$(CXX) $(CXXFLAGS) $(STDRULE) $(OBJS) -o $(NAME) $(LIBS)
 
-%.o: %.cpp $(INCLUDES)
+%.o: %.cpp $(INCLUDES) | $(TRACY_FETCH)
 	$(CXX) $(CXXFLAGS) $(STDRULE) $(INCS) -c $< -o $@
 
 clean:
@@ -96,3 +115,20 @@ test:
 	./sim_test
 
 .PHONY: test
+
+# GPU path checks with a headless EGL context (no window): `make gputest`.
+GPU_SRC = $(filter-out ./tests/sim_test.cpp,$(TEST_SRC)) \
+		  ./classes/game/GpuGravity.cpp ./classes/game/GLFunctions.cpp
+
+gputest:
+	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) -I./tests ./tests/gpu_test.cpp $(GPU_SRC) -o gpu_test $(LIBS) -lEGL
+	./gpu_test
+
+.PHONY: gputest
+
+# Gravity benchmark, CPU vs GPU at 10k / 100k / 1M particles: `make bench`.
+bench:
+	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) -I./tests ./tests/bench.cpp $(GPU_SRC) -o bench $(LIBS) -lEGL
+	./bench
+
+.PHONY: bench

@@ -446,34 +446,58 @@ are; same seed, same world with the parallel field evaluation.
   into an empty chunk walks the tree once per tick until that chunk gets a
   field on the next tick.
 
-## M5: GPU path
+## M5: GPU path ✅ (first part; the "later" items stay open)
 
-**Tasks**
-- [ ] `GpuGravity`: upload the flat tree and particles to SSBOs, walk the tree
-      in a compute shader, write back `acc` only (or keep `vel`/`pos` on the
-      GPU if the CA moves there too).
-- [ ] Grid texture updates with `UpdateTexture` only for dirty chunks, or
-      write the texture directly from compute.
-- [ ] Benchmark against the CPU path at 10k / 100k / 1M particles. Put the
-      numbers in the README, as ParticleLifeCpp does.
-- [ ] Later: build the LBVH on the GPU, then Margolus CA passes and heat
-      diffusion as compute shaders. CPU code stays as the reference and
-      fallback.
+**Done**
+- [x] `GpuGravity` (`classes/game/GpuGravity.*`): the flat tree, the block
+      centres and the attractors go up as std430 SSBOs, a compute shader
+      walks the tree with the same opening rule and float formulas as the
+      CPU, and only the samples (acceleration, φ) come back. It plugs into
+      `World` through `FieldEvaluator`, so `World` never sees GL. Against
+      the CPU walk: 0.002% of the RMS pull, φ within 0.00003%.
+- [x] Chunk textures are only rebuilt for dirty chunks (since M1). Writing
+      them from compute waits until the CA itself runs on the GPU.
+- [x] `make bench`: CPU vs GPU at 10k / 100k / 1M particles, table in the
+      README.
+- [x] Tracy (`make PROFILE=1`, pinned to `TRACY_TAG`, fetched into the
+      git-ignored `lib/tracy`): zones for every tick phase, the gravity
+      steps, the GPU dispatch, texture uploads and the frame; plots of
+      particles and stepped particles. Without Tracy the overlay shows the
+      milliseconds of each phase.
+- [x] `make gputest`: the GPU checks run headless through a surfaceless EGL
+      context, no window.
 
-- [ ] Profile with [Tracy](https://github.com/wolfpld/tracy) (zones around
-      scan, heat, reactions, ground height, texture uploads) before and after
-      each optimisation. Known hot spots from M3: the heat pass on the 3×3
-      chunks around anything warm, the O(N) ground-height and reaction
-      passes every tick.
+**UI/UX**: Debug tab: "Compute: Auto / CPU / GPU" switches live (Auto uses
+the GPU from 2048 field samples, where the dispatch and readback pay off),
+"Compare CPU and GPU every tick". The overlay shows the path, the samples
+and their milliseconds, why it isn't the GPU (chosen, under the Auto
+threshold, no compute, shader error, SSBO limit, failure), the compare
+difference, and a per-phase tick breakdown.
 
-**UI/UX**: a "Compute: Auto / CPU / GPU" dropdown that switches live, and the
-overlay shows which path is running and why it fell back.
+**Edge cases handled**: no compute support (CPU, said in the overlay and a
+notification with the shader or loader error); buffers above the driver's
+SSBO limit (CPU with the reason; tested by lowering the limit); CPU and GPU
+drifting apart (compare mode reports the largest difference relative to the
+RMS pull); buffers only grow, so the shader gets its counts as uniforms (an
+empty tree once walked the previous tick's nodes through `.length()`).
 
-**Edge cases**: no compute support (fall back and say so in the overlay); SSBO
-size above the driver limit (split, or cap the particle count); CPU and GPU
-results drifting apart (a debug compare mode that runs both and reports the
-largest difference); the readback stall on every frame (keep the data on the
-GPU and only read back for the inspector or for saves).
+**Notes**
+- The readback is one blocking `glGetBufferSubData` per tick, but only of
+  the samples (16 bytes each, ~1 MB at 1M particles). Double-buffered
+  results with fences would hide it; not needed at these sizes.
+- Over the SSBO limit the GPU path is skipped, not split.
+- From the benchmark, what is left on the CPU at 1M particles: the
+  falling-sand scan (single-threaded) dominates the tick, then mass
+  aggregation and the tree build.
+
+**Later**
+- [ ] Build the tree on the GPU (Morton codes + radix sort + LBVH, Karras
+      2012), so the masses never come back to the CPU.
+- [ ] Margolus / checkerboard CA passes and heat diffusion as compute
+      shaders, then write the chunk textures from compute. CPU code stays
+      the reference and fallback.
+- [ ] Multithread the CPU scan over checkerboard chunks (parked since M1);
+      it is now the biggest cost at 1M particles.
 
 ## M6: Tools, persistence and polish
 

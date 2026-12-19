@@ -1,4 +1,5 @@
 #include "GravityField.hpp"
+#include "Profiler.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -78,10 +79,15 @@ void GravityField::insert(float x, float y, float mass) {
 GravityField &GravityField::build(const std::vector<Mass> &masses,
 								  const std::vector<Mass> &attractors,
 								  const Params			  &params) {
+	PROFILE_ZONE("GravityField::build");
 	_params = params;
 	_attractors = attractors;
 	_nodes.clear();
-	if (masses.empty()) return *this;
+	if (masses.empty()) {
+		_originX = 0.0;
+		_originY = 0.0;
+		return *this;
+	}
 	double minX = masses.front().x, maxX = minX;
 	double minY = masses.front().y, maxY = minY;
 	for (const Mass &m : masses) {
@@ -181,6 +187,15 @@ GravityField::direct(double x, double y,
 
 const std::vector<GravityField::Node> &GravityField::getNodes() const noexcept {
 	return _nodes;
+}
+
+const std::vector<GravityField::Mass> &
+GravityField::getAttractors() const noexcept {
+	return _attractors;
+}
+
+const GravityField::Params &GravityField::getParams() const noexcept {
+	return _params;
 }
 
 double GravityField::getOriginX() const noexcept {

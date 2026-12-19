@@ -5,6 +5,7 @@
 #include "CameraController.hpp"
 #include "ContextMenu.hpp"
 #include "Focus.hpp"
+#include "GpuGravity.hpp"
 #include "Hud.hpp"
 #include "MaterialPalette.hpp"
 #include "MaterialRegistry.hpp"
@@ -36,6 +37,7 @@ class App : public Object {
 	std::unique_ptr<ReactionTable> _reactions;
 	Brush				   _brush;
 	std::unique_ptr<World> _world;
+	std::unique_ptr<GpuGravity> _gpu;
 	std::unique_ptr<SettingsPanel> _panel;
 	MainMenu			   _mainMenu;
 	PauseMenu			   _pauseMenu;

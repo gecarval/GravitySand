@@ -115,9 +115,15 @@ class Settings : public Object {
 		BrushTool  getTool() const noexcept;
 	};
 
+	enum class Compute : std::size_t { Auto, Cpu, Gpu };
+
 	struct Debug {
-		bool overlay = true;
-		bool statusBar = true;
+		bool		overlay = true;
+		bool		statusBar = true;
+		std::size_t compute = 0;
+		bool		compareCompute = false;
+
+		Compute getCompute() const noexcept;
 	};
 
 	struct Entry {

@@ -8,6 +8,7 @@
 // round-robin every _fieldRefreshTicks. A particle reads its field by
 // bilinear interpolation between the four nearest block centres.
 #include "World.hpp"
+#include "Profiler.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -29,6 +30,7 @@ int sectorOf(float x, float y) {
 } // namespace
 
 World &World::aggregateMass(Chunk &chunk, float gasMass) {
+	PROFILE_ZONE("aggregateMass");
 	const std::size_t blocks = static_cast<std::size_t>(_blocks) * _blocks;
 	chunk.blockMass.assign(blocks, 0.0f);
 	chunk.blockX.assign(blocks, 0.0f);
@@ -63,6 +65,7 @@ World &World::aggregateMass(Chunk &chunk, float gasMass) {
 }
 
 World &World::evaluateFields() {
+	PROFILE_ZONE("evaluateFields");
 	const std::size_t blocks = static_cast<std::size_t>(_blocks) * _blocks;
 	std::vector<Chunk *> due;
 	for (const auto &[id, chunk] : _chunks) {
@@ -79,30 +82,106 @@ World &World::evaluateFields() {
 		chunk->fieldY.resize(blocks);
 		chunk->fieldPhi.resize(blocks);
 	}
-	const long jobs = static_cast<long>(due.size() * blocks);
-	const float size = static_cast<float>(_blockSize);
-#pragma omp parallel for schedule(dynamic, 64)
-	for (long job = 0; job < jobs; ++job) {
-		Chunk			 *chunk = due[static_cast<std::size_t>(job) / blocks];
-		const std::size_t block = static_cast<std::size_t>(job) % blocks;
-		const double	  x =
+	const std::size_t count = due.size() * blocks;
+	const auto centre = [this, &due, blocks](std::size_t job) {
+		const Chunk		 *chunk = due[job / blocks];
+		const std::size_t block = job % blocks;
+		const double	  size = _blockSize;
+		return std::pair<double, double>(
 			static_cast<double>(chunk->chunkX) * _size +
-			(static_cast<double>(block % static_cast<std::size_t>(_blocks)) +
-			 0.5) * size;
-		const double y =
+				(static_cast<double>(block % static_cast<std::size_t>(_blocks)) +
+				 0.5) * size,
 			static_cast<double>(chunk->chunkY) * _size +
-			(static_cast<double>(block / static_cast<std::size_t>(_blocks)) +
-			 0.5) * size;
-		const GravityField::Sample sample = _gravity.at(x, y);
-		chunk->fieldX[block] = sample.x;
-		chunk->fieldY[block] = sample.y;
-		chunk->fieldPhi[block] = sample.potential;
+				(static_cast<double>(block / static_cast<std::size_t>(_blocks)) +
+				 0.5) * size);
+	};
+	const auto start = std::chrono::steady_clock::now();
+	std::vector<GravityField::Sample> cpu;
+	std::vector<GravityField::Sample> gpu;
+	const auto runCpu = [&] {
+		cpu.resize(count);
+		const long jobs = static_cast<long>(count);
+#pragma omp parallel for schedule(dynamic, 64)
+		for (long job = 0; job < jobs; ++job) {
+			const auto [x, y] = centre(static_cast<std::size_t>(job));
+			cpu[static_cast<std::size_t>(job)] = _gravity.at(x, y);
+		}
+	};
+	// The GPU pays a fixed cost per dispatch and readback, so Auto only
+	// uses it for enough samples.
+	_compute.usedGpu = false;
+	bool wantGpu = false;
+	switch (_computeMode) {
+	case Settings::Compute::Cpu:
+		_compute.reason = "CPU (chosen)";
+		break;
+	case Settings::Compute::Gpu:
+		wantGpu = true;
+		break;
+	case Settings::Compute::Auto:
+		wantGpu = _evaluator != nullptr && count >= _gpuMinSamples;
+		if (!wantGpu)
+			_compute.reason =
+				_evaluator == nullptr
+					? "CPU (auto: no GPU compute)"
+					: "CPU (auto: under " + std::to_string(_gpuMinSamples) +
+						  " samples)";
+		break;
 	}
+	if (wantGpu && _evaluator == nullptr)
+		_compute.reason = "CPU (GPU unavailable)";
+	if ((wantGpu || _compareCompute) && _evaluator != nullptr && count > 0) {
+		std::vector<FieldEvaluator::Point> points(count);
+		for (std::size_t job = 0; job < count; ++job) {
+			const auto [x, y] = centre(job);
+			points[job] = {static_cast<float>(x - _gravity.getOriginX()),
+						   static_cast<float>(y - _gravity.getOriginY())};
+		}
+		std::string reason;
+		if (_evaluator->evaluate(_gravity, points, gpu, reason)) {
+			if (wantGpu) {
+				_compute.usedGpu = true;
+				_compute.reason = "GPU";
+			}
+		} else {
+			gpu.clear();
+			if (wantGpu) _compute.reason = "CPU (GPU failed: " + reason + ")";
+		}
+	}
+	if (!_compute.usedGpu || _compareCompute) runCpu();
+	// Compare mode: the largest difference between the two, relative to the
+	// RMS pull, so it reads the same at any G.
+	_compute.compareError = 0.0f;
+	if (_compareCompute && !gpu.empty() && gpu.size() == cpu.size()) {
+		double rms = 0.0;
+		double worst = 0.0;
+		for (const GravityField::Sample &sample : cpu)
+			rms += sample.x * sample.x + sample.y * sample.y;
+		rms = std::sqrt(rms / static_cast<double>(cpu.size()));
+		for (std::size_t i = 0; i < cpu.size(); ++i)
+			worst = std::max(worst, static_cast<double>(std::hypot(
+										gpu[i].x - cpu[i].x, gpu[i].y - cpu[i].y)));
+		_compute.compareError =
+			rms > 0.0 ? static_cast<float>(worst / rms) : 0.0f;
+	}
+	const std::vector<GravityField::Sample> &chosen =
+		_compute.usedGpu ? gpu : cpu;
+	for (std::size_t job = 0; job < count; ++job) {
+		Chunk			 *chunk = due[job / blocks];
+		const std::size_t block = job % blocks;
+		chunk->fieldX[block] = chosen[job].x;
+		chunk->fieldY[block] = chosen[job].y;
+		chunk->fieldPhi[block] = chosen[job].potential;
+	}
+	_compute.samples = count;
+	_compute.ms = std::chrono::duration<float, std::milli>(
+					  std::chrono::steady_clock::now() - start)
+					  .count();
 	for (Chunk *chunk : due) {
 		chunk->hasField = true;
 		chunk->fieldTick = _tick;
 	}
-	_fieldEvaluations = static_cast<std::size_t>(jobs);
+	_fieldEvaluations = count;
 	return *this;
 }
 
@@ -112,6 +191,7 @@ World &World::evaluateFields() {
 // this is the zero of "height". The pull at the surface (mean over the
 // outermost few percent) turns potential differences into cells.
 World &World::findSurfacePotential() {
+	PROFILE_ZONE("findSurfacePotential");
 	struct Ground {
 		float phi;
 		float weight;
@@ -175,8 +255,11 @@ World &World::findSurfacePotential() {
 }
 
 World &World::prepareGravity(const Settings &settings) {
+	PROFILE_ZONE("prepareGravity");
 	const auto				 start = std::chrono::steady_clock::now();
 	const Settings::Gravity &gravity = settings.gravity;
+	_computeMode = settings.debug.getCompute();
+	_compareCompute = settings.debug.compareCompute;
 	_masses.clear();
 	if (gravity.nbody) {
 		for (const auto &[id, chunk] : _chunks)
@@ -519,4 +602,13 @@ float World::getGravityMs() const noexcept {
 
 float World::getSurfacePotential() const noexcept {
 	return _phiSurface;
+}
+
+World &World::setFieldEvaluator(FieldEvaluator *evaluator) noexcept {
+	_evaluator = evaluator;
+	return *this;
+}
+
+const World::ComputeStatus &World::getComputeStatus() const noexcept {
+	return _compute;
 }

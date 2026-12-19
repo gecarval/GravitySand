@@ -1,10 +1,12 @@
 #include "World.hpp"
 
 #include "Heatmap.hpp"
+#include "Profiler.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 
@@ -24,7 +26,8 @@ World::World(const Settings::World &config, const MaterialRegistry &materials,
 	  _uniformOn(false), _uniformX(0.0f), _uniformY(0.0f),
 	  _uniformStrength(0.0f), _uniformDown(2), _gMin(0.0f),
 	  _phiSurface(0.0f), _gSurface(0.0f), _tick(0), _fieldEvaluations(0), _gravityMs(0.0f),
-	  _blocks(config.getChunkCells() / _blockSize) {
+	  _blocks(config.getChunkCells() / _blockSize), _evaluator(nullptr),
+	  _computeMode(Settings::Compute::Auto), _compareCompute(false) {
 	_particles.reserve(_capacity);
 	_isWater.assign(_materials.size(), 0);
 	for (const char *name : {"Water", "Water vapour", "Cloud", "Ice", "Snow"}) {
@@ -508,6 +511,7 @@ static bool isGas(const MaterialRegistry &materials, const Particle &particle) {
 // The height of the ground along "up": a high percentile of everything that
 // isn't gas, so a few grains in the air don't lift the whole atmosphere.
 float World::groundHeight(float upX, float upY) const {
+	PROFILE_ZONE("groundHeight");
 	float lowest = 0.0f;
 	float highest = 0.0f;
 	bool  any = false;
@@ -640,12 +644,49 @@ World &World::step(float dt, const Settings &settings) {
 	++_tick;
 	_sleepEnabled = settings.time.particleSleep;
 	_sleepTicks = static_cast<std::uint8_t>(settings.time.sleepTicks);
-	const StepContext context = contextFor(dt, settings);
-	for (Chunk *chunk : awakeChunksInOrder(context)) scan(*chunk, context);
-	diffuseHeat(context, settings.thermal);
-	react(context, settings.thermal);
-	if (!isFixed()) despawnFar();
-	return settleChunks();
+	PROFILE_ZONE("World::step");
+	using Clock = std::chrono::steady_clock;
+	const auto since = [](Clock::time_point start) {
+		return std::chrono::duration<float, std::milli>(Clock::now() - start)
+			.count();
+	};
+	const Clock::time_point start = Clock::now();
+	Clock::time_point		phase = start;
+	const StepContext		context = contextFor(dt, settings);
+	_timings.gravity = since(phase);
+	phase = Clock::now();
+	{
+		PROFILE_ZONE("scan");
+		for (Chunk *chunk : awakeChunksInOrder(context)) scan(*chunk, context);
+	}
+	_timings.scan = since(phase);
+	phase = Clock::now();
+	{
+		PROFILE_ZONE("heat");
+		diffuseHeat(context, settings.thermal);
+	}
+	_timings.heat = since(phase);
+	phase = Clock::now();
+	{
+		PROFILE_ZONE("reactions");
+		react(context, settings.thermal);
+	}
+	_timings.reactions = since(phase);
+	phase = Clock::now();
+	{
+		PROFILE_ZONE("settle");
+		if (!isFixed()) despawnFar();
+		settleChunks();
+	}
+	_timings.settle = since(phase);
+	_timings.total = since(start);
+	PROFILE_PLOT("particles", static_cast<int64_t>(_particles.size()));
+	PROFILE_PLOT("stepped", static_cast<int64_t>(_stepped));
+	return *this;
+}
+
+const World::Timings &World::getTimings() const noexcept {
+	return _timings;
 }
 
 World &World::despawnFar() {
@@ -746,6 +787,7 @@ raylib::Color World::pixelFor(const Chunk &chunk, const Particle &particle) cons
 }
 
 World &World::refreshPixels(Chunk &chunk) {
+	PROFILE_ZONE("refreshPixels");
 	chunk.pixels.resize(chunk.cells.size());
 	for (std::size_t i = 0; i < chunk.cells.size(); ++i) {
 		const std::int32_t index = chunk.cells[i];
