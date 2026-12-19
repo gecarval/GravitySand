@@ -6,6 +6,7 @@
 // SCENES_THREADS=1 runs single-threaded (callgrind uses it).
 #include "World.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,7 @@ struct Result {
 	std::size_t	   particles = 0;
 	std::size_t	   bodies = 0;
 	std::size_t	   awake = 0;
+	float		   worst = 0.0f; // slowest tick (a hitch the average hides)
 	World::Timings ms{};
 };
 
@@ -62,6 +64,7 @@ Result run(const MaterialRegistry &m, const char *scene, double r, int ticks) {
 		result.ms.reactions += x.reactions;
 		result.ms.settle += x.settle;
 		result.ms.total += x.total;
+		result.worst = std::max(result.worst, x.total);
 	}
 	const float k = 1.f / float(ticks - warm);
 	for (float *v : {&result.ms.gravity, &result.ms.bodies, &result.ms.scan, &result.ms.heat,
@@ -81,19 +84,20 @@ int main(int argc, char **argv) {
 		const Result r = run(m, argv[1], std::atof(argv[2]), std::atoi(argv[3]));
 		std::printf("{\"scene\":\"%s\",\"particles\":%zu,\"bodies\":%zu,\"awake\":%zu,"
 					"\"total\":%.2f,\"gravity\":%.2f,\"bodiesMs\":%.2f,\"scan\":%.2f,"
-					"\"heat\":%.2f,\"reactions\":%.2f,\"settle\":%.2f}\n",
+					"\"heat\":%.2f,\"reactions\":%.2f,\"settle\":%.2f,\"worst\":%.2f}\n",
 					argv[1], r.particles, r.bodies, r.awake, r.ms.total, r.ms.gravity,
-					r.ms.bodies, r.ms.scan, r.ms.heat, r.ms.reactions, r.ms.settle);
+					r.ms.bodies, r.ms.scan, r.ms.heat, r.ms.reactions, r.ms.settle, r.worst);
 		return 0;
 	}
-	std::printf("%-7s %10s %6s %6s | %7s %7s %7s %7s %7s | ms per tick\n", "scene",
-				"particles", "bodies", "awake", "total", "gravity", "bodies", "scan", "heat");
+	std::printf("%-7s %10s %6s %6s | %7s %7s %7s %7s %7s | %7s | ms per tick\n", "scene",
+				"particles", "bodies", "awake", "total", "gravity", "bodies", "scan", "heat",
+				"worst");
 	for (const char *scene : {"solids", "mixed", "gas"})
 		for (const double r : {60.0, 120.0, 200.0, 300.0}) {
 			const Result x = run(m, scene, r, 60);
-			std::printf("%-7s %10zu %6zu %6zu | %7.2f %7.2f %7.2f %7.2f %7.2f\n", scene,
-						x.particles, x.bodies, x.awake, x.ms.total, x.ms.gravity, x.ms.bodies,
-						x.ms.scan, x.ms.heat);
+			std::printf("%-7s %10zu %6zu %6zu | %7.2f %7.2f %7.2f %7.2f %7.2f | %7.2f\n",
+						scene, x.particles, x.bodies, x.awake, x.ms.total, x.ms.gravity,
+						x.ms.bodies, x.ms.scan, x.ms.heat, x.worst);
 			std::fflush(stdout);
 		}
 	return 0;
