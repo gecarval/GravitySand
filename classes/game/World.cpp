@@ -130,6 +130,10 @@ static std::int32_t wrapped(std::int32_t value, std::int32_t length) {
 // then the cell decides. A missing chunk is free while new ones can be made.
 // Edge rules only: Blocked / Void, or Free with the coordinates wrapped.
 World::Target World::edges(std::int32_t x, std::int32_t y) const {
+	// Inside the world's rectangle no edge rule applies, in either mode.
+	if (x >= 0 && y >= 0 && x < static_cast<std::int32_t>(_config.width) &&
+		y < static_cast<std::int32_t>(_config.height))
+		return Target{Cell::Free, x, y};
 	if (isFixed()) {
 		const std::int32_t width = static_cast<std::int32_t>(_config.width);
 		const std::int32_t height = static_cast<std::int32_t>(_config.height);
@@ -215,6 +219,18 @@ World &World::unplace(const Particle &particle) {
 }
 
 World &World::wakeAround(std::int32_t x, std::int32_t y) {
+	// Away from the chunk's border all 9 cells are in one chunk.
+	const std::int32_t lx = x & _mask;
+	const std::int32_t ly = y & _mask;
+	if (lx > 0 && lx < _size - 1 && ly > 0 && ly < _size - 1) {
+		const Chunk *chunk = findChunk(x >> _shift, y >> _shift);
+		if (chunk == nullptr) return *this;
+		const std::int32_t *row = chunk->cells.data() + ((ly - 1) << _shift) + lx;
+		for (int dy = 0; dy < 3; ++dy, row += _size)
+			for (int dx = -1; dx <= 1; ++dx)
+				if (row[dx] >= 0) _particles[static_cast<std::size_t>(row[dx])].still = 0;
+		return *this;
+	}
 	for (std::int32_t dy = -1; dy <= 1; ++dy)
 		for (std::int32_t dx = -1; dx <= 1; ++dx) {
 			const Chunk *chunk = findChunk((x + dx) >> _shift, (y + dy) >> _shift);
