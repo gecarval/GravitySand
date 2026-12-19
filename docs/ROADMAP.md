@@ -896,9 +896,19 @@ Tasks
       is cooling; it helps where sand moves at one temperature.
 - [x] Gases (part): `wakeAround` reads its 9 cells from one chunk away
       from chunk borders; `edges()` returns at once inside the world.
-- [ ] Gases, rest: let gas that has settled into its band sleep; a cloud
-      falling onto a planet (the mixed scene) is real movement and needs
-      the force model of M12 to get much cheaper.
+- [x] Gases, rest: `displace` returns at once for the same material
+      (scan 32.9 -> 31.9 ms in the mixed scene). Measured a settled
+      atmosphere (stone planet r=120 with a vapour shell, 71k particles,
+      ticks 900–1000): 4.3 ms per tick, only ~7.7k of 25k gas particles
+      still stepped, so settled gas already sleeps enough. A cloud in
+      motion (the mixed scene) is real work; M12's forces are the way to
+      make it cheaper.
+- [x] Surface level: `findSurfacePotential` (sorting every ground block)
+      runs every 10 ticks instead of every tick; height tests identical.
+      Gravity phase 8.7 -> 5.8 ms (solids).
+- [ ] Tree build: the CPU quadtree is built by inserting each mass (2.4
+      ms for 25k masses, serial). A Morton-sorted build or a refit of last
+      tick's tree; the GPU's node layout must stay the same.
 - [ ] Block masses: update them on `place` / `unplace` instead of summing
       awake chunks every tick.
 - [x] Memory order: every 120 ticks (16k+ particles) the particle array
@@ -906,8 +916,7 @@ Tasks
       ~180k: gas 13.3 -> 11.9 ms, planet + vapour 26.9 -> 25.2, solids
       unchanged.
 - Tried and dropped (no measurable gain): skipping rigid solids in the
-  scan (they sit in sleeping chunks), and an early return in
-  `displace` for the same material.
+  scan (they sit in sleeping chunks).
 - [x] Each change so far keeps `make test` (thread determinism included),
       `make gputest` (both shader paths) and the momentum tests green.
       Auto now runs the GPU field on 619 of 900 ticks in the GPU world
@@ -919,9 +928,9 @@ ticks; worst = slowest tick):
 
 | Scene | baseline | now | gravity | bodies | scan | heat | worst |
 |---|---|---|---|---|---|---|---|
-| solids 396k | 64.2 | 23.8 | 15.9 → 8.7 | 30.8 → 3.4 | 13.8 → 9.8 | 3.6 → 1.9 | 115 → 53 |
-| mixed 435k | 105.9 | 51.0 | 15.5 → 7.1 | 18.2 → 2.4 | 59.0 → 33.4 | 13.1 → 8.0 | 70 |
-| gas 464k | 28.9 | 21.0 | 7.1 → 4.3 | 2.9 → 1.4 | 6.3 → 5.5 | 12.5 → 9.6 | 36 |
+| solids 396k | 64.2 | 20.3 | 15.9 → 5.9 | 30.8 → 3.5 | 13.8 → 9.1 | 3.6 → 1.8 | 115 → 51 |
+| mixed 435k | 105.9 | 47.6 | 15.5 → 5.0 | 18.2 → 2.4 | 59.0 → 31.9 | 13.1 → 8.2 | 67 |
+| gas 464k | 28.9 | 17.9 | 7.1 → 2.7 | 2.9 → 1.3 | 6.3 → 5.1 | 12.5 → 8.6 | 33 |
 
 What is left is spread thin: the mixed scene's scan is a vapour cloud
 falling onto a planet, its cost split over `displace`, `resolve`,
