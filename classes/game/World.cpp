@@ -404,6 +404,18 @@ bool World::travel(std::size_t index, const StepContext &context,
 		particle.velocityX *= keep;
 		particle.velocityY *= keep;
 	}
+	// A solved surface cell (air above) creeping below _surfaceCalmSpeed is
+	// the jitter of a one-cell bump the grid can't flatten: damp it so the
+	// pool can come to rest. Waves and splashes are faster and keep going.
+	if (context.integrated &&
+		probe(particle.x, particle.y - 1) == Cell::Free) {
+		const float slow = particle.velocityX * particle.velocityX +
+						   particle.velocityY * particle.velocityY;
+		if (slow < _surfaceCalmSpeed * _surfaceCalmSpeed) {
+			particle.velocityX *= _surfaceCalm;
+			particle.velocityY *= _surfaceCalm;
+		}
+	}
 	// Solved liquid stays awake by the speed the pressure pass gave it, not
 	// what is left after a wall stopped it (a pool's floor row would doze
 	// off and pin the pressure above it while the pool still settles).

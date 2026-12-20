@@ -1276,6 +1276,18 @@ and resting liquid (`5099bbf`), liquids following the solved velocity
 (`013470e`). Under Forces the U-tube levels (1.2 rows apart, the grid's
 step), the dam-break front reaches 199 cells at 4 s, a drop stays whole.
 Open:
+- Settling, 2026-12-20 follow-up: the motion comes from the surface. 640
+  cells in a 64-wide box should make 10 flat rows, but one-cell bumps and
+  holes stay (10 cells in row 37, 8 holes in row 38), and each bump drives
+  ~0.4 cells/s flows below it that keep solved liquid awake (it sleeps
+  under `_solvedWakeSpeed`, 0.1). Done: a solved surface cell creeping
+  under 2 cells/s loses 15% of its velocity per tick (`_surfaceCalm`):
+  levelling unchanged (U-tube 1.2 rows, neck 3.8), poured pool 475 -> 323
+  stepped at 60 s. Raising `_solvedWakeSpeed` to 0.5 settles it fully (29
+  stepped) but stalls levelling (U-tube 2.4, neck 7.8 rows): sleeping
+  liquid keeps its p as a fixed boundary, so slow-draining water that dozes
+  off pins the pressure. The fix is for sleeping liquid to stay in the
+  solve (or wake when its p would change), not a tuned threshold.
 - A poured pool never settles. Probe: 640 water cells dropped into a
   64×48 box, 60 s: 450–540 still stepped, speeds 2–6 cells/s. Tried,
   none settle it: liquid forces from cell centres instead of sub-cell
