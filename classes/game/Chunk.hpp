@@ -27,6 +27,14 @@ struct Chunk {
 	// Liquid pressure per cell (M11), kept between ticks as the warm start
 	// of the next solve; empty until the chunk first holds solved liquid.
 	std::vector<float>		  pressure;
+	// The solve's bookkeeping (WorldPressure.cpp): bumped when which cells
+	// are solved liquid, solid or open changes, so neighbours rebuild their
+	// cached faces; ticks the liquid has been quiet; resting liquid isn't
+	// solved and keeps its p as a fixed boundary.
+	std::uint32_t			  pressureVersion = 0;
+	std::uint16_t			  pressureQuiet = 0;
+	bool					  pressureRest = false;
+	bool					  pressureLive = false;
 	std::uint64_t			  fieldTick;
 	bool					  hasField;
 	bool					  hasMass;

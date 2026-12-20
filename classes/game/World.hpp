@@ -237,16 +237,14 @@ class World : public Object {
 	// (gravity, forces and pressure already integrated): the scan moves it
 	// with no further acceleration. Indexed like the pool; empty when off.
 	std::vector<std::uint8_t>							_pressured;
-	// Predicted velocity (own + gravity and force over the tick) of each
-	// solved liquid particle, and the Gauss-Seidel sweeps of the last solve.
-	std::vector<Force>									_predicted;
+	// V-cycles of the last solve.
 	int													_pressureIterations = 0;
 	// The solve's per-chunk buffers, kept so their memory is reused.
 	std::shared_ptr<PressureWork>						_pressureWork;
 	// Stop when no cell gains or loses more than this volume (cells) per
-	// tick, or after this many red-black iterations.
+	// tick, or after this many multigrid V-cycles.
 	static constexpr float								_pressureTolerance = 1e-6f;
-	static constexpr int								_pressureCap = 40;
+	static constexpr int								_pressureCap = 3;
 	// Chunk textures live in a few large atlases, so chunks drawn with the
 	// same one batch into one draw call. Freed chunks give their slot back.
 	std::vector<Texture2D>								_atlases;

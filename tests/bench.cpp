@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <omp.h>
+#include <string>
 
 struct Result {
 	double tick = 0, gravity = 0, field = 0;
@@ -159,7 +160,68 @@ static double forcesOnly(std::size_t target, int threads) {
 	return ms;
 }
 
-int main() {
+// Pressure step only (M11): a pool of water filling the world's width
+// under uniform gravity with the Forces model, stepped normally with every chunk kept awake.
+// Cold is the first tick (p = 0 everywhere); warm the mean of later ticks.
+struct PressureResult {
+	double coldMs = 0, warmMs = 0, warmCycles = 0;
+	int	   coldCycles = 0;
+	std::size_t cells = 0;
+};
+
+static PressureResult pressureOnly(std::size_t target, int threads) {
+	MaterialRegistry m;
+	Settings		 s;
+	const int		 width = (static_cast<int>(std::sqrt(static_cast<double>(target))) + 63) / 64 * 64;
+	const int		 depth = static_cast<int>(target) / width;
+	s.world.width = static_cast<float>(width);
+	s.world.height = static_cast<float>(depth + 64);
+	s.world.preset = 0;
+	s.world.maxParticles = 4000000;
+	s.thermal.enabled = false;
+	s.thermal.reactions = false;
+	s.atmosphere.enabled = false;
+	s.fluids.model = 1;
+	s.time.threads = static_cast<float>(threads);
+	World w(s.world, m);
+	const std::size_t water = m.find("Water");
+	const int		  height = static_cast<int>(s.world.height);
+	for (int y = height - depth; y < height; ++y)
+		for (int x = 0; x < width; ++x) w.spawn(water, x, y, false);
+	constexpr int  warmup = 20, ticks = 10;
+	PressureResult r;
+	r.cells = w.getParticleCount();
+	for (int t = 0; t < warmup + ticks; ++t) {
+		w.wakeAll();
+		w.step(1.f / 60, s);
+		if (t == 0) {
+			r.coldMs = w.getTimings().pressure;
+			r.coldCycles = w.getPressureIterations();
+		}
+		if (t < warmup) continue;
+		r.warmMs += w.getTimings().pressure / ticks;
+		r.warmCycles += static_cast<double>(w.getPressureIterations()) / ticks;
+	}
+	return r;
+}
+
+static void pressureRows() {
+	std::printf("\n| Liquid cells (pressure only) | Cold tick (ms) | V-cycles, cold | Warm tick (ms) | V-cycles, warm |\n");
+	std::printf("|---:|---:|---:|---:|---:|\n");
+	for (std::size_t n : {10000u, 100000u, 1000000u}) {
+		const PressureResult r = pressureOnly(n, 4);
+		std::printf("| %zu | %.2f | %d | %.2f | %.1f |\n", r.cells, r.coldMs, r.coldCycles, r.warmMs, r.warmCycles);
+		std::fflush(stdout);
+	}
+}
+
+// `./bench pressure` runs only the pressure rows.
+int main(int argc, char **argv) {
+	if (argc > 1 && std::string(argv[1]) == "pressure") {
+		std::printf("Pressure on 4 threads (budget ~2 ms at 100k)\n");
+		pressureRows();
+		return 0;
+	}
 	HeadlessGL				  context;
 	std::unique_ptr<GpuGravity> gpu;
 	if (context.ready()) gpu = std::make_unique<GpuGravity>();
@@ -210,5 +272,6 @@ int main() {
 		std::printf("| %zu | %.2f | %.2f |\n", n, forcesOnly(n, 1), forcesOnly(n, 0));
 		std::fflush(stdout);
 	}
+	pressureRows();
 	return 0;
 }

@@ -694,10 +694,72 @@ static void m11Pressure() {
 	}
 }
 
+static void m11Multigrid() {
+	MaterialRegistry m;
+	const size_t water = m.find("Water"), stone = m.find("Stone"), sand = m.find("Sand");
+	MaterialRegistry still; still.edit(water).editProperties().cohesion = 0;
+	const auto setup = [](Settings &t, int width, int height) { t.world.preset = 0; t.world.width = width; t.world.height = height; t.fluids.model = 1; t.atmosphere.enabled = false; t.thermal.enabled = false; t.thermal.reactions = false; };
+	Settings s;
+	const float g = s.gravity.uniformStrength, dt = 1.f / 60, rho = m.at(water).getProperties().density;
+	// A still pool (centred particles, no cohesion) whose top row is at y = top.
+	const auto pool = [&](World &w, int top, int width, int height) { for (int y = top; y < height; ++y) for (int x = 0; x < width; ++x) put(w, water, x, y, .5f, .5f); };
+	const auto settle = [](World &w, const Settings &t) { for (size_t k = 0; k < w.getParticleCount(); ++k) w.particle(k).velocityX = w.particle(k).velocityY = 0; w.solvePressureOnly(1.f / 60, t); };
+	const auto depthError = [&](World &w, int top, int width, int height) { float worst = 0; for (int y = top; y < height; ++y) for (int x = 0; x < width; ++x) { const float want = rho * g * (y - top + 1); worst = std::max(worst, std::fabs(w.pressureAt(x, y) - want) / want); } return worst; };
+	{ // the hydrostatic pool of m11Pressure, solved to rho g d
+	  Settings t; setup(t, 40, 32); World w(t.world, still); pool(w, 12, 40, 32);
+	  int cycles = 0; for (int i = 0; i < 3; ++i) { settle(w, t); cycles += w.getPressureIterations(); }
+	  const float worst = depthError(w, 12, 40, 32);
+	  printf("multigrid pool: p at depth 1 / 20 = %.2f / %.2f (rho g d = %.0f / %.0f), worst error %.3f%%, %d V-cycles in 3 ticks\n", w.pressureAt(20, 12), w.pressureAt(20, 31), rho * g, rho * g * 20, worst * 100, cycles);
+	  CHECK(worst < 0.005f, "multigrid pool pressure off by %.3f%%", worst * 100);
+	}
+	{ // a 60-deep pool across chunks reaches the depth pressure from cold in a few ticks
+	  Settings t; setup(t, 200, 72); World w(t.world, still); pool(w, 12, 200, 72);
+	  float error[6]; int cycles[6];
+	  for (int i = 0; i < 6; ++i) { settle(w, t); error[i] = depthError(w, 12, 200, 72); cycles[i] = w.getPressureIterations(); }
+	  printf("deep pool from cold: worst error %.2f%% / %.2f%% / %.3f%% / %.3f%% after 1 / 2 / 3 / 6 ticks, V-cycles %d %d %d %d %d %d\n", error[0] * 100, error[1] * 100, error[2] * 100, error[5] * 100, cycles[0], cycles[1], cycles[2], cycles[3], cycles[4], cycles[5]);
+	  CHECK(error[2] < 0.01f && error[5] < 0.005f, "deep pool not at depth pressure after 3 ticks (%.3f%%)", error[2] * 100);
+	  CHECK(cycles[5] <= 1, "settled deep pool still needs %d V-cycles", cycles[5]);
+	}
+	{ // 1 and 4 threads give identical pressures, also across wrapping edges of odd width
+	  for (int wrap = 0; wrap < 2; ++wrap) {
+		  Settings t; setup(t, wrap ? 157 : 200, 150);
+		  if (wrap) t.world.edgeLeft = t.world.edgeRight = 2;
+		  const int width = static_cast<int>(t.world.width);
+		  std::vector<float> p[2]; int cycles[2];
+		  for (int k = 0; k < 2; ++k) {
+			  t.time.threads = k ? 4 : 1; World w(t.world, m);
+			  for (int y = 30; y < 150; ++y) for (int x = 0; x < width; ++x) w.spawn((x * 7 + y * 3) % 29 == 0 ? stone : (x / 25 + y / 25) % 5 == 0 ? sand : water, x, y, false);
+			  for (int i = 0; i < 4; ++i) w.solvePressureOnly(dt, t);
+			  cycles[k] = w.getPressureIterations();
+			  for (int y = 0; y < 150; ++y) for (int x = 0; x < width; ++x) p[k].push_back(w.pressureAt(x, y));
+		  }
+		  size_t nonzero = 0; for (float v : p[0]) nonzero += v != 0;
+		  printf("multigrid threads%s: equal=%d (%zu non-zero cells, V-cycles %d / %d)\n", wrap ? " (wrap, width 157)" : "", p[0] == p[1], nonzero, cycles[0], cycles[1]);
+		  CHECK(p[0] == p[1] && nonzero > 0 && cycles[0] == cycles[1], "multigrid pressures differ between 1 and 4 threads%s", wrap ? " (wrap)" : "");
+	  }
+	}
+	{ // a quiet chunk's liquid rests: not solved while untouched, solved again once touched
+	  Settings t; setup(t, 128, 128); t.time.particleSleep = false; World w(t.world, still); pool(w, 40, 128, 128);
+	  w.step(dt, t); // clears the chunks' changed flags
+	  for (int i = 0; i < 24; ++i) settle(w, t);
+	  const size_t near = w.particleAt(20, 50) - &w.particle(0), far = w.particleAt(100, 100) - &w.particle(0);
+	  const float before = w.pressureAt(20, 50);
+	  w.particle(near).velocityX = w.particle(far).velocityX = 3.0f; w.solvePressureOnly(dt, t);
+	  const bool rested = w.particle(near).velocityX == 3.0f && w.particle(far).velocityX == 3.0f && w.pressureAt(20, 50) == before;
+	  w.spawn(sand, 20, 10, false); // touches the top-left chunk only
+	  w.particle(near).velocityX = w.particle(far).velocityX = 3.0f; w.solvePressureOnly(dt, t);
+	  const bool woke = w.particle(near).velocityX != 3.0f, stayed = w.particle(far).velocityX == 3.0f;
+	  printf("resting liquid: untouched chunks skipped=%d, touched chunk solved again=%d, others still resting=%d, p %.1f (rho g d %.0f)\n", rested, woke, stayed, w.pressureAt(20, 50), rho * g * 11);
+	  CHECK(rested, "a quiet chunk's liquid was solved again");
+	  CHECK(woke && stayed, "a touched chunk's liquid stayed resting, or the others woke");
+	}
+}
+
 int main() {
 	m10();
 	m11Viscosity();
 	m11Pressure();
+	m11Multigrid();
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
 	s.world.width = 128; s.world.height = 96; s.world.preset = 0;
