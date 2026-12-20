@@ -55,7 +55,7 @@ static constexpr const char *defaultMaterials = R"({
     { "name": "Cloud", "class": "gas", "color": "#E6EAF0", "shade": 0.04,
       "density": 0.0002, "gravityScale": -0.2, "drag": 4, "drift": 0.3,
       "fluidity": 2, "temperature": 0, "conductivity": 0.2,
-      "repulsion": 100, "cohesion": 0 },
+      "repulsion": 100, "cohesion": 3 },
     { "name": "Oil", "class": "liquid", "color": "#7A4A0E", "shade": 0.06,
       "density": 0.85, "fluidity": 3, "conductivity": 0.15, "heatCapacity": 2,
       "repulsion": 200, "cohesion": 7, "range": 2, "viscosity": 0.2,

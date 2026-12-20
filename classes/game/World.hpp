@@ -473,6 +473,7 @@ class World : public Object {
 					   std::int32_t fromY) const;
 	bool	  isBlocked(const Particle &particle, int direction) const;
 	Move	  tryMove(std::size_t index, int dx, int dy);
+	bool swapGas(std::size_t index, int dx, int dy);
 	bool	  travel(std::size_t index, const StepContext &context,
 					 const Substance::Properties &properties, float accelerationX,
 					 float accelerationY, Direction *blocked = nullptr);

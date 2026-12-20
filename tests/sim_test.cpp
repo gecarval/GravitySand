@@ -1,4 +1,5 @@
 #include "World.hpp"
+#include "json.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -226,6 +227,17 @@ static void m4(const MaterialRegistry &m) {
 	  printf("shell: surface r %.1f, vapour median r %.1f -> height %.1f (expect %.1f), sectors %d/8, count %zu\n", surface, shell, shell - surface, expect, covered, w.getParticleCount());
 	  CHECK(w.getParticleCount() == n, "shell lost particles");
 	  CHECK(std::abs(shell - surface - expect) < 10 && covered == 8, "gas shell wrong"); }
+	{ // M12: the same shell under the Forces model (buoyancy and thermal kick)
+	  Settings t; t.world = s.world; t.gravity = s.gravity; t.thermal.reactions = false; t.fluids.model = 1; World w(t.world, m); planet(w);
+	  for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) { double d = std::hypot(x + .5 - cx, y + .5 - cy); if (d > 42 && d < 46 && (x + y) % 2 == 0) w.spawn(vapour, x, y, false); }
+	  size_t n = w.getParticleCount(); run(w, t, 2400, "shell (forces)");
+	  double surface = percentileDistance(w, sand, cx, cy, 0.99), shell = percentileDistance(w, vapour, cx, cy, 0.5);
+	  int sectors[8] = {}; for (size_t i = 0; i < w.getParticleCount(); ++i) if (w.particle(i).material == vapour) { double a = std::atan2(w.particle(i).y - cy, w.particle(i).x - cx); sectors[int((a + 3.14159266) / 6.2832 * 8) % 8]++; }
+	  int covered = 0; for (int k : sectors) covered += k > 0;
+	  float expect = 50 * std::log(0.0012f / 0.0006f);
+	  printf("shell (forces): surface r %.1f, vapour median r %.1f -> height %.1f (expect %.1f), sectors %d/8, count %zu\n", surface, shell, shell - surface, expect, covered, w.getParticleCount());
+	  CHECK(w.getParticleCount() == n, "forces shell lost particles");
+	  CHECK(std::abs(shell - surface - expect) < 10 && covered == 8, "forces gas shell wrong"); }
 	{ // attractor in an empty world pulls sand into a pile around it
 	  Settings t; t.world = s.world; t.gravity.uniform = false; World w(t.world, m);
 	  w.addAttractor(128, 128, 20000);
@@ -893,12 +905,57 @@ static void m11Dynamics() {
 	}
 }
 
+// M12: gases on forces (buoyancy, thermal kick, mixing).
+static void m12Gases() {
+	MaterialRegistry m;
+	const size_t vapour = m.find("Water vapour"), stone = m.find("Stone");
+	const auto setup = [](Settings &t, int w, int h) { t.world.width = float(w); t.world.height = float(h); t.world.preset = 0; t.fluids.model = 1; t.thermal.enabled = false; t.thermal.reactions = false; t.atmosphere.enabled = false; };
+	{ // a sealed box fills, thinning toward the floor, and stays that way
+	  Settings t; setup(t, 64, 48); World w(t.world, m);
+	  for (int y = 40; y < 48; ++y) for (int x = 0; x < 64; ++x) w.spawn(vapour, x, y, false);
+	  const auto bands = [&](int *b) { for (int k = 0; k < 6; ++k) b[k] = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) b[w.particle(i).y / 8]++; };
+	  int a[6], b[6]; run(w, t, 2400, "gas box"); bands(a); run(w, t, 1200, "gas box"); bands(b);
+	  int change = 0; for (int k = 0; k < 6; ++k) change += std::abs(a[k] - b[k]);
+	  printf("gas box (forces): bands at 60 s %d,%d,%d,%d,%d,%d (from the top), moved between 40 and 60 s %d of 512\n", b[0], b[1], b[2], b[3], b[4], b[5], change / 2);
+	  CHECK(w.getParticleCount() == 512, "gas box lost particles");
+	  bool filled = true; for (int k = 0; k < 6; ++k) filled = filled && b[k] > 0;
+	  CHECK(filled && b[0] > b[5], "gas box didn't fill or thin toward the floor");
+	  CHECK(change / 2 < 512 / 5, "gas box distribution not stable (%d moved)", change / 2); }
+	{ // gas leaks out of a chamber through a one-cell gap toward an even share
+	  Settings t; setup(t, 64, 64); World w(t.world, m);
+	  for (int x = 16; x <= 47; ++x) { if (x != 32) w.spawn(stone, x, 16, false); w.spawn(stone, x, 47, false); }
+	  for (int y = 17; y <= 46; ++y) { w.spawn(stone, 16, y, false); w.spawn(stone, 47, y, false); }
+	  for (int y = 17; y <= 46; ++y) for (int x = 17; x <= 46; ++x) w.spawn(vapour, x, y, false);
+	  const auto inside = [&]() { size_t n = 0; for (int y = 17; y <= 46; ++y) for (int x = 17; x <= 46; ++x) { const Particle *p = w.particleAt(x, y); n += p && p->material == vapour; } return n; };
+	  const size_t total = inside(); double out[3];
+	  for (int k = 0; k < 3; ++k) { run(w, t, 1200, "gas leak"); out[k] = 1.0 - double(inside()) / total; }
+	  const double even = 1.0 - 900.0 / (64.0 * 64.0 - 32.0 * 32.0 + 900.0);
+	  printf("gas leak (forces): outside after 20 / 40 / 60 s %.2f / %.2f / %.2f (even share %.2f)\n", out[0], out[1], out[2], even);
+	  CHECK(out[0] > 0.05 && out[1] > out[0] && out[2] > out[1], "gas didn't keep leaking"); }
+	{ // two gases of the same density mix (a Tracer copy of vapour)
+	  std::string error; const char *path = "m12_materials_test.json";
+	  CHECK(m.save(path, error), "save failed: %s", error.c_str());
+	  nlohmann::json json; { std::ifstream in(path); in >> json; }
+	  for (const nlohmann::json &mat : json.at("materials")) if (mat.at("name") == "Water vapour") { nlohmann::json tracer = mat; tracer["name"] = "Tracer"; json.at("materials").push_back(tracer); break; }
+	  { std::ofstream out(path); out << json.dump(2); }
+	  MaterialRegistry r; r.load(path); std::filesystem::remove(path);
+	  const size_t a = r.find("Water vapour"), b = r.find("Tracer");
+	  Settings t; setup(t, 64, 32); t.gravity.uniform = false; World w(t.world, r);
+	  for (int y = 8; y < 24; ++y) for (int x = 0; x < 64; ++x) w.spawn(x < 32 ? a : b, x, y, false);
+	  run(w, t, 2400, "gas mixing");
+	  size_t left = 0, n = 0; for (size_t i = 0; i < w.getParticleCount(); ++i) if (w.particle(i).material == b) { ++n; left += w.particle(i).x < 32; }
+	  const double share = double(left) / n;
+	  printf("gas mixing (forces): Tracer on the left after 40 s %.3f (0.5 = mixed)\n", share);
+	  CHECK(n == 512 && std::fabs(share - 0.5) < 0.1, "gases didn't mix (%.3f)", share); }
+}
+
 int main() {
 	m10();
 	m11Dynamics();
 	m11Viscosity();
 	m11Pressure();
 	m11Multigrid();
+	m12Gases();
 	MaterialRegistry m; Settings s;
 	size_t sand = m.find("Sand"), water = m.find("Water"), fire = m.find("Fire"), stone = m.find("Stone");
 	s.world.width = 128; s.world.height = 96; s.world.preset = 0;

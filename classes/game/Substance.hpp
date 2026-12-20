@@ -60,6 +60,9 @@ struct StepContext {
 	// M11: the velocity was already integrated by the pressure solve, so
 	// travel adds no acceleration (gravity, forces) this tick.
 	bool  integrated;
+	// M12: gases move by buoyancy and a thermal kick (Forces model).
+	bool  forces;
+	float thermalKick;
 };
 
 class Substance : public Object {
@@ -162,6 +165,11 @@ class Liquid : public Substance {
 
 class Gas : public Substance {
   private:
+	void  stepOnForces(World &world, std::size_t index,
+					   const StepContext &context) const;
+	static constexpr float _maxBuoyancy = 3.0f;
+	static constexpr float _mixChance = 0.1f;
+	static constexpr float _kickGravity = 50.0f;
 	float bandHeight(const StepContext &context,
 					 const Particle	   &particle) const noexcept;
 

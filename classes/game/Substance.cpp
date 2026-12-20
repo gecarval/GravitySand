@@ -284,6 +284,10 @@ void Gas::step(World &world, std::size_t index,
 		}
 		particle.shade = static_cast<std::uint8_t>(world.random().below(256));
 	}
+	if (context.forces) {
+		stepOnForces(world, index, context);
+		return;
+	}
 	const bool banded =
 		context.hasDown && context.atmosphere && _properties.band;
 	float error = 0.0f;
@@ -313,6 +317,63 @@ void Gas::step(World &world, std::size_t index,
 	if (driftSideways(world, index, context, context.down)) return;
 	if (banded && std::abs(error) < 1.0f) return;
 	if (!world.isBlocked(world.particle(index), heading)) return;
+	if (slideDiagonally(world, index, context, heading)) return;
+	spread(world, index, context, heading, _properties.fluidity);
+}
+
+// M12, Forces model: buoyancy, a thermal kick and the M10 force move the
+// gas; the band spring and the random drift don't apply. Buoyancy along
+// gravity is g (1 - rho_air(h) / rho), with rho taken from the band centre
+// so `height` still places the band: the gas rises where the air is
+// denser and sinks where it is thinner. The kick is a random acceleration
+// growing with sqrt(T), so warmer gas spreads further around its band.
+void Gas::stepOnForces(World &world, std::size_t index,
+					   const StepContext &context) const {
+	Particle &particle = world.particle(index);
+	float	  ax = context.forceX;
+	float	  ay = context.forceY;
+	if (context.hasDown) {
+		float pull = context.gravity * _properties.gravityScale;
+		if (context.atmosphere) {
+			const float centre = bandCentre(_properties, context.airDensity,
+											context.scaleHeight);
+			const float own = context.airDensity *
+							  std::exp(-centre / std::max(context.scaleHeight, 1e-3f));
+			const float air =
+				context.airDensity *
+				std::exp(-std::max(context.height, 0.0f) /
+						 std::max(context.scaleHeight, 1e-3f));
+			pull = context.gravity * (1.0f - air / std::max(own, 1e-9f));
+			pull = std::clamp(pull, -_maxBuoyancy * context.gravity,
+							  context.gravity);
+		}
+		ax -= context.upX * pull;
+		ay -= context.upY * pull;
+	}
+	// Scaled by the local pull (relative to the default 50 cells/s2), so a
+	// band is as thick under a weak planet's pull as under strong uniform
+	// gravity; weightless gas keeps the full kick.
+	const float scale =
+		context.hasDown ? context.gravity / _kickGravity : 1.0f;
+	const float kick = context.thermalKick * scale *
+					   std::sqrt(std::max(particle.temperature + 273.15f, 0.0f));
+	if (kick > 0.0f) {
+		const float angle = world.random().range(0.0f, 6.2831853f);
+		ax += kick * std::cos(angle);
+		ay += kick * std::sin(angle);
+	}
+	// Mixing: now and then swap with a gas neighbour, as often as the two
+	// materials' mix allows (equal densities never swap otherwise).
+	if (world.random().chance(_mixChance)) {
+		const Direction step = directionAt(static_cast<int>(world.random().below(8)));
+		if (world.swapGas(index, step.x, step.y)) return;
+	}
+	if (!world.travel(index, context, _properties, ax, ay)) return;
+	const Particle &now = world.particle(index);
+	const float		speed2 = now.velocityX * now.velocityX + now.velocityY * now.velocityY;
+	if (speed2 <= 0.0f) return;
+	const int heading = headingOf(ax, ay);
+	if (!world.isBlocked(now, heading)) return;
 	if (slideDiagonally(world, index, context, heading)) return;
 	spread(world, index, context, heading, _properties.fluidity);
 }

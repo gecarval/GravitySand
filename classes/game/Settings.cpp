@@ -211,6 +211,9 @@ Settings::Settings() {
 	number(fluidsSection, "radius", "Neighbour radius (cells)", fluids.radius,
 		   1, 4, 1)
 		.visible = [this] { return fluids.getModel() == FluidModel::Forces; };
+	number(fluidsSection, "thermalKick", "Gas thermal kick (× sqrt K)",
+		   fluids.thermalKick, 0, 100, 1)
+		.visible = [this] { return fluids.getModel() == FluidModel::Forces; };
 
 	Section &renderSection = addSection("render", "Render");
 	choice(renderSection, "mode", "Colour by", render.mode,

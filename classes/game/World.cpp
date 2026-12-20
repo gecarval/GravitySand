@@ -299,6 +299,41 @@ bool World::displace(std::size_t index, const Target &target, int dx, int dy) {
 	return true;
 }
 
+// Two different gases next to each other trade places, as often as their
+// mix allows (M12 mixing). Same-material pairs and non-gas neighbours are
+// left alone.
+bool World::swapGas(std::size_t index, int dx, int dy) {
+	Particle	&mover = _particles[index];
+	const Target target = resolve(mover.x + dx, mover.y + dy);
+	if (target.cell != Cell::Occupied) return false;
+	Chunk *targetChunk = findChunk(target.x >> _shift, target.y >> _shift);
+	const std::size_t other =
+		static_cast<std::size_t>(targetChunk->cells[local(target.x, target.y)]);
+	Particle &partner = _particles[other];
+	if (partner.material == mover.material ||
+		_materials.at(partner.material).getKind() != Substance::Kind::Gas ||
+		!random().chance(_materials.mix(mover.material, partner.material)))
+		return false;
+	const std::int32_t fromX = mover.x;
+	const std::int32_t fromY = mover.y;
+	Chunk *fromChunk = findChunk(fromX >> _shift, fromY >> _shift);
+	fromChunk->cells[local(fromX, fromY)] = static_cast<std::int32_t>(other);
+	targetChunk->cells[local(target.x, target.y)] = static_cast<std::int32_t>(index);
+	mover.x = target.x;
+	mover.y = target.y;
+	partner.x = fromX;
+	partner.y = fromY;
+	partner.state = static_cast<std::uint8_t>(
+		(partner.state & ~Particle::parityBit) | _parity);
+	for (Chunk *chunk : {fromChunk, targetChunk}) {
+		chunk->changed = true;
+		chunk->pixelsDirty = true;
+	}
+	wakeAround(fromX, fromY);
+	wakeAround(target.x, target.y);
+	return true;
+}
+
 World::Cell World::probe(std::int32_t x, std::int32_t y) const {
 	return resolve(x, y).cell;
 }
@@ -772,6 +807,8 @@ StepContext World::contextFor(float dt, const Settings &settings) {
 	context.scaleHeight = settings.atmosphere.scaleHeight;
 	context.stiffness = settings.atmosphere.stiffness;
 	context.bandThickness = settings.atmosphere.bandThickness;
+	context.forces = settings.fluids.getModel() == Settings::FluidModel::Forces;
+	context.thermalKick = settings.fluids.thermalKick;
 	_hasDown = false;
 	_gMin = gravity.minimum;
 	_computeModes = settings.compute;

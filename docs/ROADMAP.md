@@ -1340,7 +1340,7 @@ Open:
 - Oil over water: 0–2 of 48 columns keep a little oil below water.
 
 
-## M12: Gases on forces
+## M12: Gases on forces ✅ (with known limits below)
 
 Carried over from M10: settled gas never sleeps under forces (the
 repulsion keeps it rocking inside its cells; see M10's known limits).
@@ -1349,27 +1349,67 @@ Goal: gases fill containers, escape through gaps, mix, rise as plumes and
 puffs, and still settle in bands around planets.
 
 Tasks
-- [ ] Gas–gas: repulsion only (`cohesion` 0), so gas spreads
+- [x] Gas–gas: repulsion only (`cohesion` 0), so gas spreads
       into empty space and presses on its container.
-- [ ] Thermal kick: a random force ∝ √T from the per-chunk random stream.
+- [x] Thermal kick: a random force ∝ √T from the per-chunk random stream.
       Together with buoyancy (`ρ_air(height) − ρ_gas`, `context.height`),
       this gives the barometric distribution. A sealed box fills, thinning
       toward the floor for a buoyant gas. Under open sky the gas settles in a
       band whose thickness grows with T. This replaces the spring and the
       `bandThickness` setting; `height` in `materials.json` still overrides
       where the band sits.
-- [ ] Mixing: the thermal kick may swap two neighbouring gas cells, with
+- [x] Mixing: the thermal kick may swap two neighbouring gas cells, with
       a chance × their `mix` value, so gases of equal density mix unless
       the table says they don't.
-- [ ] Fire: strong buoyancy, a big kick (hot), a lifetime, a heat source;
+- [x] Fire: strong buoyancy, a big kick (hot), a lifetime, a heat source;
       flickering colour as now.
-- [ ] Clouds: a small cloud–cloud attraction makes puffs that drift
+- [x] Clouds: a small cloud–cloud attraction makes puffs that drift
       instead of a flat sheet; rain and snow emits unchanged.
-- [ ] Vapour made inside water still bubbles up through the density swap.
-- [ ] Tests: sealed box filled and stable; leak through a gap until the
+- [x] Vapour made inside water still bubbles up through the density swap.
+- [x] Tests: sealed box filled and stable; leak through a gap until the
       two sides even out; two gases mixed to within x% after T seconds;
       the planet vapour shell at its band (the M4 test, same tolerance); the
       water cycle closes.
+
+**Done (2026-12-20)**, in `Gas::stepOnForces` (Forces model only; the
+Rules model is unchanged):
+- Acceleration = buoyancy + thermal kick + the M10 force. Buoyancy along
+  gravity is g (1 − ρ_air(h) / ρ), with ρ taken from the band centre so
+  `height` still places the band (capped at 3g upward). The band spring,
+  `bandThickness` and the random `drift` don't apply.
+- Thermal kick: a random acceleration of `fluids.thermalKick` × √T(K)
+  (new setting, default 32) × the local pull / 50 cells/s², so a band is
+  as thick under a weak planet as under strong uniform gravity, and
+  hotter gas (fire) spreads further. At the first default (1.5) a sealed
+  box stayed packed at the top: drag soaks up a weak kick.
+- Mixing: 1 tick in 10 a gas cell trades places with a random gas
+  neighbour of another material, with a chance of their `mix`
+  (`World::swapGas`).
+- Clouds: cohesion 3 (cloud with cloud only).
+- Fire and vapour bubbling need nothing new: fire is hot and light, and
+  moves into occupied cells still go through the density swap.
+
+Tests (`m12Gases`, and the M4 planet shell under Forces):
+- sealed box: rows of 8 from the top 155, 114, 89, 64, 44, 46 at 60 s
+  (fills, thins toward the floor), 27 of 512 moved between 40 and 60 s;
+- leak through a one-cell gap: 0.16 / 0.27 / 0.33 outside at 20 / 40 /
+  60 s, still rising toward the even share 0.77;
+- two gases of equal density: 0.436 on the left at 40 s (0.5 = mixed);
+- planet vapour shell under Forces: 42.9 cells up (expect 34.7, rules
+  37.7), all 8 sectors.
+
+Scenarios under Forces: sealed box gas in every row (rules 17–27%),
+mixing 0.439 at 40 s (rules 0.223), plume up to row 8 (rules 35).
+
+**Known limits**
+- Gas never sleeps under Forces: the thermal kick is meant to keep it
+  moving, so a settled atmosphere costs a scan of every gas cell every
+  tick (sealed box 0.33 ms per tick against 0.03 under the rules).
+- Leaking is slower than under the rules (scenario: 511 of 2852 out at
+  60 s, rules 1775): gas spreads through the room instead of streaming
+  out of the gap.
+- The planet shell sits ~8 cells higher than the rules put it.
+
 
 ## M13: GPU liquids and gases
 

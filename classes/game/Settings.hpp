@@ -100,6 +100,8 @@ class Settings : public Object {
 	struct Fluids {
 		std::size_t model = 0;
 		float		radius = 2.0f;
+		// Random acceleration on a gas cell per tick, × sqrt(T in kelvin).
+		float		thermalKick = 32.0f;
 
 		FluidModel getModel() const noexcept;
 	};
