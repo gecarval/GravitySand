@@ -1262,6 +1262,24 @@ Tasks
       one mass; lava spreads slower than water; a still pool sleeps; the
       water cycle test still keeps the water total constant.
 
+**Status (2026-12-20)**: merged — viscosity and Oil (`19c0e26`), the
+pressure solve (`576b682`), multigrid-preconditioned CG with cached faces
+and resting liquid (`5099bbf`), liquids following the solved velocity
+(`013470e`). Under Forces the U-tube levels (1.2 rows apart, the grid's
+step), the dam-break front reaches 199 cells at 4 s, a drop stays whole.
+Open:
+- A poured pool never settles. Probe: 640 water cells dropped into a
+  64×48 box, 60 s: 450–540 still stepped, speeds 2–6 cells/s. Tried,
+  none settle it: liquid forces from cell centres instead of sub-cell
+  offsets (worse), 12 V-cycles per tick instead of 3 (no change),
+  `_blockedKeep` 0 instead of 0.8 (360–430 stepped). Ten times water's
+  viscosity calms it to ~1–2 cells/s but it still never rests. Suspect:
+  surface cells hopping (each is a whole cell next to p = 0).
+- Two vessels through a one-cell neck stall ~3 rows short.
+- A one-cell film (waterfall source) barely flows.
+- Solve cost against the ~2 ms budget at 100k: not measured on an idle
+  machine yet (`./bench pressure`).
+
 ## M12: Gases on forces
 
 Goal: gases fill containers, escape through gaps, mix, rise as plumes and
