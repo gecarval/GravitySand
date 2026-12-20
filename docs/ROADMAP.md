@@ -524,7 +524,7 @@ empty tree once walked the previous tick's nodes through `.length()`).
       it would mean a second implementation of every rule that behaves
       differently and gives up same-seed determinism on that path, and
       the heat experiment shows the per-tick copies would eat much of the
-      gain unless the whole simulation state lived on the GPU.
+      gain unless the whole simulation state lived on the GPU. Moved to M16.
 
 **Also after M6**: air resistance (Gravity tab): quadratic drag over
 density, so the terminal speed grows with √density and lava outfalls sand,
@@ -872,12 +872,13 @@ Tasks
       every tick); `aggregateMass` reads a per-material table and runs over
       chunks in parallel; the tree walk uses `sqrt` instead of `hypotf`.
 - [ ] Field, rest: refresh only when block masses changed by more than a
-      threshold; move a body's cached field with it.
+      threshold; move a body's cached field with it. Moved to M16.
 - [x] Per-particle gravity (part): sectors and the hysteresis without
       `atan2`; `sampleField` does one chunk lookup when its 4 blocks share a
       chunk.
 - [ ] Per-particle gravity, rest: store each block's finished pull so a
-      particle skips `gravityFrom`; pass the chunk from the scan.
+      particle skips `gravityFrom`; pass the chunk from the scan. Moved to
+      M16.
 - [x] Bodies (part): labelling is a parallel flood fill per chunk, then a
       parallel border pass and a union-find (same body order as before);
       `gatherBodies` sums 64 fixed slices in parallel.
@@ -886,7 +887,7 @@ Tasks
       lists without atomics, one parallel re-framing pass): ~60 -> ~21 ms
       per labelling at 400k. `gatherBodies` only runs after labelling or
       when particle indices or materials changed (a layout counter).
-- [ ] Bodies, later: skip relabelling when nothing changed.
+- [ ] Bodies, later: skip relabelling when nothing changed. Moved to M16.
 - [x] Heat (part): exchange coefficients per material pair from a table.
       A vapour cloud keeps heat awake legitimately: it spawns hot and
       cools through the air at its edges, and gas chunks never sleep.
@@ -922,7 +923,7 @@ Tasks
       one tick period of real time per frame (at least one tick); the
       world runs in slow motion, the HUD shows "behind".
 - [ ] Block masses: update them on `place` / `unplace` instead of summing
-      awake chunks every tick.
+      awake chunks every tick. Moved to M16.
 - [x] Memory order: every 120 ticks (16k+ particles) the particle array
       is sorted into chunk and cell order, in parallel. Over 400 ticks at
       ~180k: gas 13.3 -> 11.9 ms, planet + vapour 26.9 -> 25.2, solids
@@ -1253,7 +1254,7 @@ Tasks
       2026-12-20: 10k 1.9 ms warm (2.9 cold), 100k 9.5 ms warm (11.2
       cold), 1M 126 ms warm (157 cold), 3 V-cycles per tick: about 5x
       over the 2 ms budget at 100k. Next lever from "Speed": solve every
-      other tick.
+      other tick (tried, reverted). The budget moved to M16.
 - [x] Sleep: a body whose pressure and velocities stopped changing goes
       to sleep; any change in its chunks wakes it.
       Partly: a quiet chunk's liquid rests (keeps p, isn't solved) and
@@ -1516,14 +1517,111 @@ Done 2026-12-20. Force arrows came with M10. The Fluids tab also got
 pressure V-cycles (CPU), pressure sweeps (GPU) and a force cap. Binary
 planets is the existing Binary preset. Not yet tried in a window.
 
+# Part 3: what was left open
+
+Every unchecked task, postponed item, known limit and open decision from
+Parts 1 and 2, gathered in one place (2026-12-20). The original entries
+stay where they were, marked "Moved to M15 / M16".
+
+## M15: Unfinished features and patches
+
+Goal: everything that works on paper also works in the game window, and
+the liquid and gas behaviours listed as known limits are fixed or
+explained away by a test.
+
+Tasks
+- [ ] Window pass with `make run` over everything not yet seen in a real
+      window: heat / cool / inspect tools, the Heat, Reactions, Gravity,
+      Compute and Fluids tabs, the attractor menu, gravity overlays, body
+      overlay and "Colour by: Body / Force / Pressure", F1 help, inspector
+      panel and follow, save / load menus, drag and drop, the "Mix with"
+      editor, the Binary, Dam break, U-tube and Gas chamber presets. Also
+      the atlas renderer (seams between chunks zoomed out, every colour
+      mode, painting, loading) and `SimClock` (a slow world runs in slow
+      motion at a steady frame rate, "behind" in the HUD). Fix what it
+      finds. (M3–M14, handoff known gaps.)
+- [ ] Thin liquid films flow: a one-cell film barely moves under Forces
+      (waterfall source: 8 cells out in 10 s, rules 226). It has almost no
+      pressure, and the solved rules dropped the old sideways levelling.
+      (M11 known limits.)
+- [ ] Two vessels joined by a one-cell neck level out (today they stop
+      4–5 rows apart). (M11.)
+- [ ] Oil over water separates fully (today 0–2 of 48 columns keep a
+      little oil below the water). (M11.)
+- [ ] Gas streams out of a gap instead of spreading through the room
+      first (leak scenario: 511 of 2852 out at 60 s, rules 1775). (M12.)
+- [ ] A planet's gas shell sits where the rules put it (today ~8 cells
+      higher under Forces). (M12.)
+- [ ] Gases move with their body: an atmosphere is not part of its
+      planet's body, so it neither follows the planet nor starts with the
+      planet's velocity after a load. (M8 / M14, handoff.)
+- [ ] N-body worlds replay bit for bit after a load (today closely, not
+      exactly: cached block fields are re-evaluated). Save the cached
+      fields, or re-evaluate them in the saved order. (M6 / M8, handoff.)
+- [ ] The Threads setting limits every parallel loop: the M8.5 loops
+      (`aggregateMass`, `labelBodies`, `gatherBodies`, `sortParticles`,
+      field evaluation) use OpenMP's default thread count. Results don't
+      depend on it; the CPU load does. (Handoff.)
+- [ ] Close the open decisions below: window radius R (2 or 3) from the
+      M10 bench, and body labelling cadence at 1M particles from the M8
+      profile.
+
+## M16: Unfinished performance work, and more
+
+Goal: the M8.5 targets (400k particles, 4 threads: solids ≤ 16 ms per
+tick, mixed ≤ 25 ms, gas ≤ 10 ms) and the M11 pressure budget (~2 ms at
+100k awake liquid cells). Measure first: M12 changed what gas costs, so
+re-run `make scenes` before choosing.
+
+Where it stands: solids 20.2, mixed 46.9, gas 17.9 ms (M8.5 table);
+pressure 9.5 ms at 100k on either path (M13).
+
+Gravity and bodies (M8.5 leftovers)
+- [ ] Field: refresh a block only when its mass changed by more than a
+      threshold; move a body's cached field with it.
+- [ ] Per-particle gravity: store each block's finished pull so a particle
+      skips `gravityFrom`; pass the chunk from the scan.
+- [ ] Block masses: update them on `place` / `unplace` instead of summing
+      awake chunks every tick.
+- [ ] Bodies: skip relabelling when nothing changed.
+
+Gases and liquids
+- [ ] Settled gas sleeps under Forces: the thermal kick and the
+      repulsion keep every gas cell stepped (sealed box 0.33 ms per tick,
+      rules 0.03). Let gas below a speed and with a balanced neighbourhood
+      sleep, waking on a neighbour's change. (M10 / M12 known limits.)
+- [ ] A GPU-resident liquid pipeline: positions, chunk structure and
+      velocities kept on the GPU between ticks, so prediction, building
+      the system and the correction run there too. Needed for the 2 ms
+      pressure budget; today only the iterations move. (M11 / M13.)
+- [ ] Multigrid on the GPU pressure solve (or more sweeps on cold deep
+      pools): 32 plain sweeps converge more slowly than the CPU's
+      preconditioned CG from cold. (M13.)
+- [ ] A GPU path for gas motion (buoyancy, kick, swaps), today in the CPU
+      scan. (M13.)
+- [ ] Auto threshold for the GPU pressure solve from `./bench pressure`:
+      the GPU only clearly wins near 1M cells (98 vs 139 ms), barely at
+      100k (9.5 vs 9.9). (M13.)
+
+GPU, the rest
+- [ ] GPU heat beats the CPU: today packing and copying cost more than
+      the arithmetic. Worth it only with the state kept on the GPU. (M5.)
+- [ ] The falling-sand step itself on the GPU (Margolus passes, every
+      rule in GLSL). Only with the whole simulation state on the GPU, and
+      at the cost of same-seed determinism on that path. (M5 "later".)
+
+Tooling
+- [ ] `tracy-capture` built, for timelines of the threaded phases. (M8.5,
+      optional.)
+
 ## Open decisions
 
 - Window radius R: 2 (5×5) is cheap; 3 (7×7) gives smoother cohesion.
-  Decide from the M10 bench.
+  Decide from the M10 bench. (M15.)
 - Do solids feel the forces (wet sand clumping)? Not planned: solids only
   repel, and the density swap handles sinking.
 - Body labelling cost at 1M particles (M8): every tick or every N ticks.
-  Decide after the M8 profile.
+  Decide after the M8 profile. (M15.)
 
 ---
 
