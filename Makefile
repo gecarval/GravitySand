@@ -94,7 +94,8 @@ clean:
 	$(RM) $(OBJS)
 
 fclean: clean
-	$(RM) $(NAME)
+	$(RM) $(NAME) sim_test sim_test_san scenes scenarios
+	$(RM) -r build
 
 re: fclean all
 
@@ -118,9 +119,29 @@ TEST_SRC = ./tests/sim_test.cpp ./classes/game/World.cpp \
 TEST_FLAGS = -fopenmp $(if $(SAN),-O1 -g -fsanitize=address$(,)undefined,-O2 -g)
 , := ,
 
+# Test sources compile to objects (parallel, only what changed); SAN=1
+# keeps its own objects and binary because its flags differ.
+SIM_SRC = $(filter-out ./tests/sim_test.cpp,$(TEST_SRC))
+TEST_OBJ_DIR = build/tests$(if $(SAN),-san,)
+SIM_OBJS = $(patsubst ./%.cpp,$(TEST_OBJ_DIR)/%.o,$(SIM_SRC))
+TEST_BIN = sim_test$(if $(SAN),_san,)
+JOBS := $(shell nproc 2>/dev/null || echo 4)
+# Waiting threads sleep instead of spinning, so tests don't slow each
+# other (or the machine) down when cores are busy.
+TEST_ENV = OMP_WAIT_POLICY=passive
+
+$(TEST_OBJ_DIR)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(STDRULE) $(TEST_FLAGS) $(INCS) -I./tests -MMD -MP -c $< -o $@
+
+-include $(wildcard build/tests*/**/*.d build/tests*/*/*/*.d build/tests*/*/*.d)
+
+$(TEST_BIN): $(SIM_OBJS) $(TEST_OBJ_DIR)/tests/sim_test.o
+	$(CXX) $(STDRULE) $(TEST_FLAGS) $^ -o $@ $(LIBS)
+
 test:
-	$(CXX) $(STDRULE) $(TEST_FLAGS) $(INCS) $(TEST_SRC) -o sim_test $(LIBS)
-	./sim_test
+	$(MAKE) --no-print-directory -j$(JOBS) $(TEST_BIN)
+	$(TEST_ENV) ./$(TEST_BIN)
 
 .PHONY: test
 
@@ -145,14 +166,17 @@ bench:
 # N-body performance scenes (M8.5), ms per tick by phase: `make scenes`.
 SCENES_SRC = ./tests/scenes.cpp $(filter-out ./tests/sim_test.cpp,$(TEST_SRC))
 
+scenes_bin: $(SIM_OBJS) $(TEST_OBJ_DIR)/tests/scenes.o
+	$(CXX) $(STDRULE) $(TEST_FLAGS) $^ -o scenes $(LIBS)
+
 scenes:
-	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) $(SCENES_SRC) -o scenes $(LIBS)
+	$(MAKE) --no-print-directory -j$(JOBS) scenes_bin
 	./scenes
 
 # The same scenes under callgrind, single-threaded, about 45k particles each:
 # `make profile` prints the most expensive functions inside World::step.
 profile:
-	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) $(SCENES_SRC) -o scenes $(LIBS)
+	$(MAKE) --no-print-directory -j$(JOBS) scenes_bin
 	for scene in solids mixed gas; do \
 		SCENES_THREADS=1 OMP_NUM_THREADS=1 valgrind --tool=callgrind \
 			--callgrind-out-file=callgrind.$$scene.out ./scenes $$scene 100 40 \
@@ -169,9 +193,12 @@ profile:
 
 # M9 baseline scenarios (gas and liquid behaviour as numbers):
 # `make scenarios`, or `./scenarios rules <name>` for one.
-scenarios:
-	$(CXX) $(STDRULE) -fopenmp -O2 -g $(INCS) ./tests/scenarios.cpp $(filter-out ./tests/sim_test.cpp,$(TEST_SRC)) -o scenarios $(LIBS)
-	./scenarios rules
-	./scenarios forces
+scenarios_bin: $(SIM_OBJS) $(TEST_OBJ_DIR)/tests/scenarios.o
+	$(CXX) $(STDRULE) $(TEST_FLAGS) $^ -o scenarios $(LIBS)
 
-.PHONY: scenarios
+scenarios:
+	$(MAKE) --no-print-directory -j$(JOBS) scenarios_bin
+	$(TEST_ENV) ./scenarios rules
+	$(TEST_ENV) ./scenarios forces
+
+.PHONY: scenarios scenes_bin scenarios_bin

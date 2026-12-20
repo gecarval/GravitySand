@@ -18,3 +18,5 @@ scenes
 callgrind.*.out
 scenarios
 .claude/worktrees/
+build/
+sim_test_san
