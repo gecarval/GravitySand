@@ -216,7 +216,20 @@ static void pressureRows() {
 }
 
 // `./bench pressure` runs only the pressure rows.
+static void forceRows() {
+	std::printf("\n| Water particles (forces only) | Force pass, 1 thread (ms) | Force pass, %d threads (ms) |\n", omp_get_max_threads());
+	std::printf("|---:|---:|---:|\n");
+	for (std::size_t n : {10000u, 100000u, 1000000u}) {
+		std::printf("| %zu | %.2f | %.2f |\n", n, forcesOnly(n, 1), forcesOnly(n, 0));
+		std::fflush(stdout);
+	}
+}
+
 int main(int argc, char **argv) {
+	if (argc > 1 && std::string(argv[1]) == "forces") {
+		forceRows();
+		return 0;
+	}
 	if (argc > 1 && std::string(argv[1]) == "pressure") {
 		std::printf("Pressure on 4 threads (budget ~2 ms at 100k)\n");
 		pressureRows();
@@ -266,12 +279,7 @@ int main(int argc, char **argv) {
 		std::printf("| %zu | %.2f | %.2f | %s |\n", n, one, all, gpuText);
 		std::fflush(stdout);
 	}
-	std::printf("\n| Water particles (forces only) | Force pass, 1 thread (ms) | Force pass, %d threads (ms) |\n", omp_get_max_threads());
-	std::printf("|---:|---:|---:|\n");
-	for (std::size_t n : {10000u, 100000u, 1000000u}) {
-		std::printf("| %zu | %.2f | %.2f |\n", n, forcesOnly(n, 1), forcesOnly(n, 0));
-		std::fflush(stdout);
-	}
+	forceRows();
 	pressureRows();
 	return 0;
 }

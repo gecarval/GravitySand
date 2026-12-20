@@ -1141,18 +1141,29 @@ scaffold (`30977fb`) plus the movement wiring:
 
 Cost: 0.06–1.6 ms per tick in these scenes against 0.03–0.75 for the
 rules. The agent measured the force pass alone at 23 ms for 100k water
-particles and 163 ms for 1M on 4 threads under heavy load; `make bench`
-has the rows but hasn't been run yet.
+particles and 163 ms for 1M on 4 threads under heavy load. On an idle
+machine (`./bench forces`, 2026-12-20):
+
+| Water particles | 1 thread (ms) | 4 threads (ms) |
+|---:|---:|---:|
+| 10k | 3.7 | 1.7 |
+| 100k | 37.6 | 10.9 |
+| 1M | 380 | 106 |
 
 **Known limits**
-- Settled gas never sleeps under forces: repulsion on the grid keeps it
-  moving at several cells/s even when the box looks settled (all 512
-  cells stepped at 60 s).
+- Settled gas never sleeps under forces: all 512 cells of a settled box
+  stay stepped at 60 s, moving at up to 8 cells/s. Cause (measured
+  2026-12-20): the repulsion, not the random `drift` (repulsion 0: 0
+  stepped; drift 0: still 512). Gas packed against the ceiling by its
+  buoyancy and pushed back by walls and neighbours rocks inside its cells.
+  Viscosity between gas neighbours (tried up to 0.6) slows it (4 cells/s)
+  but doesn't stop it. Moved to M12 (gases on forces), whose model
+  replaces this.
 - Water spreads more slowly (dam break front 96 vs 135 at 4 s): the
   repulsion only acts within one cell, so it doesn't push a column
   sideways. Fixed by M11's pressure solve: 199 at 4 s.
-- Removals during a tick don't move a particle's force entry; nothing
-  reads forces after the scan's removals today.
+- Removals during a tick didn't move a particle's force entry: fixed in
+  M11, `eraseDead` carries `_forces` and `_pressured` along.
 
 
 ## M11: Liquids on forces (in progress)
@@ -1238,8 +1249,11 @@ Tasks
       `maxCells` per tick).
 - [ ] `make bench` rows for the pressure step at 10k / 100k / 1M awake
       liquid cells, checked against the ~2 ms at 100k budget.
-      Rows exist (`./bench pressure`); measured only under load
-      (100k: 25 ms warm), so the budget is still unchecked.
+      Rows exist (`./bench pressure`). Idle machine, 4 threads,
+      2026-12-20: 10k 1.9 ms warm (2.9 cold), 100k 9.5 ms warm (11.2
+      cold), 1M 126 ms warm (157 cold), 3 V-cycles per tick: about 5x
+      over the 2 ms budget at 100k. Next lever from "Speed": solve every
+      other tick.
 - [ ] Sleep: a body whose pressure and velocities stopped changing goes
       to sleep; any change in its chunks wakes it.
       Partly: a quiet chunk's liquid rests (keeps p, isn't solved) and
@@ -1301,6 +1315,9 @@ Open:
   machine yet (`./bench pressure`).
 
 ## M12: Gases on forces
+
+Carried over from M10: settled gas never sleeps under forces (the
+repulsion keeps it rocking inside its cells; see M10's known limits).
 
 Goal: gases fill containers, escape through gaps, mix, rise as plumes and
 puffs, and still settle in bands around planets.
