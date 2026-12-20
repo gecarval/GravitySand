@@ -3,8 +3,12 @@
 Falling sand with temperature and reactions, on a chunked grid, pulled by
 uniform gravity, Barnes–Hut n-body gravity or attractors you place. Gases
 settle in height bands around whatever mass there is, so a planet gets an
-atmosphere, clouds and rain. Built with raylib; the gravity field can run on
-the GPU.
+atmosphere, clouds and rain. Lumps of matter move as bodies that attract,
+collide and merge. Liquids and gases can follow forces instead of the
+falling-sand rules (Fluids tab): liquids get pressure (U-tubes level, a dam
+breaks), gases buoyancy and thermal motion (a sealed box fills, gases mix).
+Built with raylib; the gravity field, the neighbour forces and the liquid
+pressure can run on the GPU.
 
 ## Build and run
 
@@ -45,7 +49,22 @@ Every keyboard shortcut can be remapped in `config/settings.json` under
 `"keys"`, e.g. `"undo": "CTRL+Z"`, `"quickSave": "F5"`.
 
 Starting presets (World tab): Empty, Flat ground, Planet (n-body), Hourglass,
-Volcano, Rain, Binary (two planets on an orbit).
+Volcano, Rain, Binary (two planets on an orbit), Dam break, U-tube, Gas
+chamber (a one-cell gap in its roof). The last three switch the fluid model
+to Forces.
+
+Fluids tab: "Fluid model" Rules (the falling-sand rules) or Forces: each
+liquid and gas particle feels repulsion, cohesion and viscosity from its
+neighbours (per material, Materials tab, with a "Mix with" exception such as
+oil on water); liquids get an incompressible pressure (multigrid on the CPU,
+or red-black sweeps on the GPU); gases get buoyancy from the air's density at
+their height and a thermal kick ∝ √T. "Colour by: Force / Pressure" and force
+arrows (zoomed in) show what drives them; the Compute tab chooses CPU or GPU
+for the forces and the pressure (Auto: GPU from ~4k particles).
+
+World files keep everything needed to go on: settings (physics sections),
+chunks, particles, attractors, and body velocities (format version 2; files
+from another version are refused with a reason).
 
 With n-body gravity (and uniform gravity off), every connected lump of at
 least 50 cells is a body: bodies pull each other as a whole, fall together,
@@ -61,7 +80,7 @@ never falls; untick Rigid in the Materials tab to drop it.
 ```sh
 make test         # headless simulation tests (grid, materials, heat, reactions, gravity)
 make test SAN=1   # the same under ASan/UBSan (slow)
-make gputest      # GPU gravity against the CPU, headless EGL context, no window
+make gputest      # GPU gravity, heat, fluid forces and pressure against the CPU, headless EGL
 make bench        # gravity benchmark, CPU vs GPU (table below)
 make scenes       # n-body performance scenes, ms per tick by phase
 make profile      # the same scenes under callgrind, top functions
@@ -116,4 +135,17 @@ stone and water with hot spots, every chunk kept warm):
 - GPU heat is slower than the multithreaded CPU pass at every size: packing
   the chunks and copying them each tick costs more than the arithmetic it
   saves. Auto therefore keeps heat on the CPU; choosing GPU still runs it.
-<!-- /BENCH-TABLE --><!-- /BENCH-TABLE -->
+
+Liquids and gases on forces (`./bench forces` and `./bench pressure`, a
+square of water; the GPU columns include packing and readback):
+
+| Water particles | Forces, 4 threads (ms) | Forces, GPU (ms) | Pressure, 4 threads (ms) | Pressure, GPU (ms) |
+|---:|---:|---:|---:|---:|
+| 10k | 1.7 | 0.84 | 1.9 | 1.7 |
+| 100k | 14.0 | 4.9 | 9.9 | 9.5 |
+| 1M | 117 | 63 | 139 | 98 |
+
+- The pressure step is still above its ~2 ms budget at 100k: prediction,
+  building the system and the velocity correction run on the CPU either
+  way; only the iterations move to the GPU.
+<!-- /BENCH-TABLE -->

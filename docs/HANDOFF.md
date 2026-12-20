@@ -1,10 +1,11 @@
 # Handoff: where GravitySand stands
 
-Branch `feat/falling-sand-engine`. Milestones M0–M8 in `docs/ROADMAP.md` are
-done, and so is the M5 "later" list except the GPU falling-sand step (the
-roadmap says why it was left). After M8 came a momentum fix for fusing
-bodies, a GLSL 3.30 fix for the GPU tree shader, most of M8.5
-(performance, now postponed) and slower rain. The roadmap holds the
+Branch `feat/falling-sand-engine`. Milestones M0–M14 in `docs/ROADMAP.md`
+are done (M8.5, performance, postponed; M11–M13 with known limits listed
+there), and so is the M5 "later" list except the GPU falling-sand step.
+M9 recorded baselines (`make scenarios`), M10 added neighbour forces, M11
+the liquid pressure solve, M12 gas buoyancy and thermal motion, M13 the
+GPU paths for both, M14 the UI, presets and world file v2. The roadmap holds the
 decisions and edge cases per milestone; `README.md` has the build,
 controls, tests and the benchmark tables.
 
@@ -15,7 +16,11 @@ controls, tests and the benchmark tables.
   because make doesn't track flags.
 - `make test`: headless simulation tests (`tests/sim_test.cpp`).
   `make test SAN=1`: the same under ASan/UBSan (~8 min).
-- `make gputest`: GPU checks (field, tree, heat, fallbacks) through a
+- `make scenarios`: the M9 baselines (sealed atmosphere, leak, mixing,
+  plume, U-tube, dam break, waterfall, drop, lava on water) as numbers,
+  run under the Rules model then the Forces model.
+- `make gputest`: GPU checks (field, tree, heat, fluid forces, pressure,
+  fallbacks) through a
   surfaceless EGL context (`tests/HeadlessGL.hpp`), no window. It runs
   twice: as GL 4.3 (`#version 430`) and with `GPU_GLSL330=1`, which
   compiles every shader the way the game window does (`#version 330` + ARB
@@ -47,7 +52,9 @@ tree, field per block for due chunks, surface level every 10 ticks) →
 pull, move) → `scanAll` (falling-sand rules, 4 checkerboard passes,
 multithreaded) → `applyBodyLoss` → `diffuseHeat` (multithreaded, or GPU
 when chosen) → `react` (sequential) → `despawnFar` / `settleChunks` →
-`recordTracked`. `getTimings()` has the milliseconds of each phase; the
+`recordTracked`. With the Forces model, `computeForces` (WorldForces.cpp,
+CPU or GPU) runs before the scan and `solvePressure` (WorldPressure.cpp)
+right after the liquids' prediction; gases move in `Gas::stepOnForces`. `getTimings()` has the milliseconds of each phase; the
 overlay (F3) shows them. `App` runs ticks through `SimClock`, which stops
 catching up after one tick period of real time per frame.
 
@@ -77,8 +84,16 @@ catching up after one tick period of real time per frame.
   centres (`gatherBodies`), momentum hand-over (`loseMomentum`,
   `applyBodyLoss`), pull between bodies (`pullBodies`), whole-body shifts
   (`moveBodies`, `shiftBody`), collisions, the Binary orbit.
-- `WorldIO.cpp`: `.gsnd` files (`save`, `readFile`, `restore`), stroke undo,
+- `WorldIO.cpp`: `.gsnd` files (`save`, `readFile`, `restore`; version 2
+  writes body grains loose with absolute velocities), stroke undo,
   particle tracking for the inspector.
+- `WorldForces.cpp` (M10): neighbour forces (repulsion, cohesion,
+  viscosity, `mix` exceptions) per fluid particle; GPU packing and compare
+  mode. `WorldPressure.cpp` (M11): per-chunk pressure blocks, cached faces,
+  CG with a multigrid preconditioner, resting liquid, wake-on-flow, and
+  the flattening for the GPU solve.
+- `FluidEvaluator` / `GpuFluids` (M13): force shader and red-black
+  pressure shader.
 - `Substance` → `Solid` / `Liquid` / `Gas`: per-material rules (named so
   because raylib has a global `struct Material`). `Particle`: 40-byte POD.
 - `MaterialRegistry`, `ReactionTable`: the JSON-driven materials and rules
@@ -180,6 +195,20 @@ Staggered work (M8.5)
   on fewer ticks (619 of 900 in the GPU world test): some ticks fall under
   the 2048-sample threshold, where the CPU is cheaper.
 
+Fluids on forces (M10–M13)
+- Determinism holds here too: the force pass and the pressure solve give
+  the same result for any thread count (fixed slice order, red-black).
+- Resting liquid (`quietTicks = 8`) skips the solve; only flow across a
+  fixed face wakes it (wake-on-flow, applied serially after the solve).
+- GPU forces differ from the CPU by rounding except at r = 1 where the
+  force law jumps: tests check the share of mismatches, not the max.
+- The GPU pressure solve has no multigrid: 32 sweeps plus warm start.
+  Deep pools from cold take a few ticks; the setting "Pressure sweeps per
+  tick (GPU)" trades speed for that.
+- Several experiments failed and were reverted (solving every other tick,
+  a film flowSideways rule, gas viscosity, cell-centred liquid forces,
+  skipping rigid stone); the roadmap says why.
+
 Files, undo, tracking
 - `restore()` puts the `still` counters back after placing everything
   (`place()` wakes neighbours). `remove()` / `eraseDead()` /
@@ -234,49 +263,36 @@ Build and measuring
   size; Auto keeps heat on the CPU.
 - N-body worlds match the saved run closely after loading, not bit for bit
   (cached block fields are re-evaluated). Uniform worlds replay exactly.
-- A world file with another format version is refused, but no test covers
-  it.
-- Body velocities aren't saved (M14): a loaded n-body world's bodies start
-  from rest. Gases aren't part of bodies, so an atmosphere doesn't start
-  with its planet's velocity.
+- Gases aren't part of bodies, so a loaded planet's atmosphere doesn't
+  start with its planet's velocity.
+- M13: the pressure step is ~9.5 ms at 100k liquid cells on either path
+  (budget 2 ms); meeting it needs the liquid's state kept on the GPU.
+- Not tried in a window yet: the M14 Fluids settings, "Mix with" editor,
+  "Colour by: Pressure", and the Dam break / U-tube / Gas chamber presets.
 
-## Status at the last handoff (2026-12-19)
+## Status at the last handoff (2026-12-20)
 
-- Committed and pushed, up to `db6b26b`: the momentum fix, the GLSL 3.30
-  shader fix, M8.5 (tooling, gravity, bodies, scan, heat, particle sorting,
-  tree build, atlas drawing, frame pacing) and slower rain. `make test`
-  and `make gputest` pass on it.
-- Not run since the momentum fix: `make test SAN=1` (much of the bodies and
-  gravity code is new and parallel; worth a run). `make bench` still has
-  unrecorded rows for the body phase; put the numbers in the README.
-- Not tried in a window: everything under Known gaps.
+- Committed and pushed through M14 on `feat/falling-sand-engine`. `make
+  test`, `make scenarios` and `make gputest` pass; `make test SAN=1` was
+  run at the M14 merge (see the last commit).
 - Pushing: SSH to GitHub is refused from the agent's shell; push over HTTPS
   with `git -c credential.helper='!gh auth git-credential' push
   https://github.com/gecarval/GravitySand.git feat/falling-sand-engine`, then
   fetch the same way into `refs/remotes/origin/feat/falling-sand-engine`
   (`origin` is an SSH URL) so `git status` is right.
 - How the user works: one milestone at a time, a commit and push per
-  finished step, no AI attribution in commits, minimal comments, and when
-  asked to plan, edit the docs only (no builds or experiments). They play
-  the game while you work; ask them for a `make run` check when a change
-  can't be seen headlessly.
+  finished step, no AI attribution in commits, minimal comments, long
+  jobs in the background (they hate waiting), and no code agents since
+  M12. They play the game while you work; ask them for a `make run` check
+  when a change can't be seen headlessly.
 
 ## Next steps (pick one)
 
-- `make test SAN=1`, then a manual pass with `make run` (atlas renderer,
-  frame pacing, the Known gaps list), fixing what it finds.
-- M9 (baseline scenarios; the roadmap now specifies all nine setups,
-  their metrics and `make scenarios`), then short-range neighbour forces on the grid
-  particles (M10–M12): repulsion and a weak attraction from per-material
-  values, with a small `mix` table for exceptions such as oil and water.
-  Liquids get a pressure solve (the grid form of the repulsion), which must
-  stay fast: multigrid, warm start, awake liquid only. No second particle
-  pool, and no ParticleLifeCpp attraction table: that project is only a
-  source of code (neighbour-sum loop, GPU scaffolding).
+- A manual pass with `make run` over the Known gaps, fixing what it finds.
+- Merge `feat/falling-sand-engine` into `master`.
+- A GPU-resident liquid pipeline (positions, chunks and velocities kept on
+  the GPU between ticks) to meet the 2 ms pressure budget.
 - M8.5 leftovers when performance comes back: block masses updated on
   `place` / `unplace`, each block's finished pull stored so particles skip
   `gravityFrom`, skipping relabelling when nothing changed, and a field
   refresh driven by mass change.
-- The GPU falling-sand step (roadmap M5 "later"): only worth it if the whole
-  simulation state moves to the GPU; the heat experiment shows per-tick
-  copies eat the gain.

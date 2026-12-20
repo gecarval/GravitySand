@@ -1497,20 +1497,24 @@ Tasks
 - Gases have no GPU path beyond the force pass: their motion (buoyancy,
   kick, swaps) runs in the CPU scan.
 
-## M14: UI, files and docs
+## M14: UI, files and docs ✅
 
 Tasks
-- [ ] Fluids tab: model (Rules / Forces), window radius R, pressure
+- [x] Fluids tab: model (Rules / Forces), window radius R, pressure
       iterations, thermal kick, force cap. The per-material `repulsion`,
       `cohesion`, `range` and `viscosity` stay in the Materials tab, with
       a short list of the material's `mix` exceptions (add, change,
       remove).
-- [ ] Render: a "Colour by: Pressure" mode; force arrows (from M10).
-- [ ] World file format v+1: M8's body velocities (pressure is rebuilt
+- [x] Render: a "Colour by: Pressure" mode; force arrows (from M10).
+- [x] World file format v+1: M8's body velocities (pressure is rebuilt
       after a load in a few ticks). Older versions refused with a reason,
       with a test for it this time.
-- [ ] Presets: Dam break, U-tube, Gas chamber with a gap, Binary planets.
-- [ ] README, HANDOFF and the "Things that bit us" list.
+- [x] Presets: Dam break, U-tube, Gas chamber with a gap, Binary planets.
+- [x] README, HANDOFF and the "Things that bit us" list.
+
+Done 2026-12-20. Force arrows came with M10. The Fluids tab also got
+pressure V-cycles (CPU), pressure sweeps (GPU) and a force cap. Binary
+planets is the existing Binary preset. Not yet tried in a window.
 
 ## Open decisions
 
