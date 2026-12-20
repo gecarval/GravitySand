@@ -825,7 +825,7 @@ motion off, since it tests the gas.
   start from rest.
 - In a Wrap world a body crossing the edge has a split centre of mass.
 
-## M8.5: Performance
+## M8.5: Performance (postponed; solids 64 → 20 ms, planet + vapour 106 → 47 ms, gas 29 → 18 ms at ~400k)
 
 Goal: n-body worlds with many particles (solids, liquids and gases) run at
 60 fps on the dev machine (4 cores, RTX 3050) before M9 adds more work per
@@ -953,7 +953,7 @@ the gas scene is real cooling at ~80 ns per particle, bound by memory.
 **Targets** (400k particles, 4 threads): solids ≤ 16 ms per tick, mixed
 ≤ 25 ms, gas ≤ 10 ms.
 
-## M9: Baseline scenarios
+## M9: Baseline scenarios ✅
 
 Goal: numbers for how gases and liquids behave now, so M10–M12 can show what
 changed. Nothing here changes the simulation; it measures it.
@@ -1048,7 +1048,7 @@ tick is from a quiet machine, 4 threads.
 the current code; the atlas renderer and the frame-pacing change still
 need a look in a window (`make run`), which doesn't block M9.
 
-## M10: Neighbour forces on the grid (core)
+## M10: Neighbour forces on the grid (core) ✅
 
 Goal: liquid and gas particles get their velocity from short-range forces
 between them and their neighbours. Still one particle per cell, same pool,
@@ -1150,12 +1150,12 @@ has the rows but hasn't been run yet.
   cells stepped at 60 s).
 - Water spreads more slowly (dam break front 96 vs 135 at 4 s): the
   repulsion only acts within one cell, so it doesn't push a column
-  sideways; the pressure solve in M11 is meant for that.
+  sideways. Fixed by M11's pressure solve: 199 at 4 s.
 - Removals during a tick don't move a particle's force entry; nothing
   reads forces after the scan's removals today.
 
 
-## M11: Liquids on forces
+## M11: Liquids on forces (in progress)
 
 Goal: water that can't be squeezed,
 holds together, flows with viscosity, splashes, and levels.
@@ -1220,38 +1220,43 @@ all the connected liquid at once:
 - Water pushed into a closed pipe comes out the other end.
 
 Tasks
-- [ ] Velocity per liquid particle with gravity and the M10 forces, before
+- [x] Velocity per liquid particle with gravity and the M10 forces, before
       the solve.
-- [ ] Pressure solve (step 2): per-cell p in `Chunk`, starting from last
+- [x] Pressure solve (step 2): per-cell p in `Chunk`, starting from last
       tick's values, boundary conditions at the surface, walls, solids and
       Fixed edges, across seams. Kept fast (see "Speed" below).
-- [ ] Velocity correction and moves (step 3): `Liquid::step` follows the
+- [x] Velocity correction and moves (step 3): `Liquid::step` follows the
       corrected velocity through `travel`, up included. The fixed rules
       only resolve blocked moves.
-- [ ] Two different liquids in contact (water under oil) share one
+- [x] Two different liquids in contact (water under oil) share one
       solve, each with its own ρ, so the heavier one pushes the lighter
       one up.
-- [ ] Multigrid levels (cells, blocks, chunks), red-black order,
+- [x] Multigrid levels (cells, blocks, chunks), red-black order,
       tolerance plus a cap per tick, solve only awake liquid with sleeping
       liquid as a fixed boundary.
-- [ ] Stability: cap the velocity at the speed limit (a move of at most
+- [x] Stability: cap the velocity at the speed limit (a move of at most
       `maxCells` per tick).
 - [ ] `make bench` rows for the pressure step at 10k / 100k / 1M awake
       liquid cells, checked against the ~2 ms at 100k budget.
+      Rows exist (`./bench pressure`); measured only under load
+      (100k: 25 ms warm), so the budget is still unchecked.
 - [ ] Sleep: a body whose pressure and velocities stopped changing goes
       to sleep; any change in its chunks wakes it.
-- [ ] Cohesion: the `cohesion` attraction pulls surface particles in,
+      Partly: a quiet chunk's liquid rests (keeps p, isn't solved) and
+      wakes when its chunk changes; a poured pool never gets quiet (see
+      Status).
+- [x] Cohesion: the `cohesion` attraction pulls surface particles in,
       so drops and streams hold together and a thin film doesn't scatter
       into single cells.
-- [ ] Viscosity: the same attraction, plus each particle's velocity
+- [x] Viscosity: the same attraction, plus each particle's velocity
       blended toward its liquid neighbours' mean by `viscosity`. Water low,
       lava high.
-- [ ] Momentum: sideways moves go through `travel` with the particle's
+- [x] Momentum: sideways moves go through `travel` with the particle's
       velocity, so streams arc off ledges and a fast fall into a pool
       throws its surface particles up and out (a splash).
-- [ ] Density layering stays: the density swap still runs, so sand sinks,
+- [x] Density layering stays: the density swap still runs, so sand sinks,
       vapour bubbles up, and lava sits under water.
-- [ ] Oil: lighter than water, flammable, `"mix": {"Water": 0}`. It
+- [x] Oil: lighter than water, flammable, `"mix": {"Water": 0}`. It
       checks that two liquids that don't mix form clean layers instead of
       blending at the boundary, while water and another miscible liquid
       would blend.
@@ -1261,6 +1266,9 @@ Tasks
       with a sharp boundary; dam-break front close to √(2gh); a drop in mid-air lands as
       one mass; lava spreads slower than water; a still pool sleeps; the
       water cycle test still keeps the water total constant.
+      In `m11Dynamics`: all but the one-cell neck pass (U-tube 1.2 rows,
+      the grid's step; neck 3.4 rows, checked at 5); lava spreads only a
+      little slower than water (62 vs 67 cells).
 
 **Status (2026-12-20)**: merged — viscosity and Oil (`19c0e26`), the
 pressure solve (`576b682`), multigrid-preconditioned CG with cached faces
