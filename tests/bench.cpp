@@ -174,7 +174,8 @@ struct PressureResult {
 	std::size_t cells = 0;
 };
 
-static PressureResult pressureOnly(std::size_t target, int threads) {
+static PressureResult pressureOnly(std::size_t target, int threads,
+								   FluidEvaluator *gpu = nullptr) {
 	MaterialRegistry m;
 	Settings		 s;
 	const int		 width = (static_cast<int>(std::sqrt(static_cast<double>(target))) + 63) / 64 * 64;
@@ -188,7 +189,9 @@ static PressureResult pressureOnly(std::size_t target, int threads) {
 	s.atmosphere.enabled = false;
 	s.fluids.model = 1;
 	s.time.threads = static_cast<float>(threads);
+	s.compute.fluids = gpu != nullptr ? 2 : 1;
 	World w(s.world, m);
+	w.setFluidEvaluator(gpu);
 	const std::size_t water = m.find("Water");
 	const int		  height = static_cast<int>(s.world.height);
 	for (int y = height - depth; y < height; ++y)
@@ -210,12 +213,15 @@ static PressureResult pressureOnly(std::size_t target, int threads) {
 	return r;
 }
 
-static void pressureRows() {
-	std::printf("\n| Liquid cells (pressure only) | Cold tick (ms) | V-cycles, cold | Warm tick (ms) | V-cycles, warm |\n");
-	std::printf("|---:|---:|---:|---:|---:|\n");
+static void pressureRows(FluidEvaluator *gpu = nullptr) {
+	std::printf("\n| Liquid cells (pressure only) | Cold tick (ms) | V-cycles, cold | Warm tick (ms) | V-cycles, warm | GPU warm tick (ms) |\n");
+	std::printf("|---:|---:|---:|---:|---:|---:|\n");
 	for (std::size_t n : {10000u, 100000u, 1000000u}) {
 		const PressureResult r = pressureOnly(n, 4);
-		std::printf("| %zu | %.2f | %d | %.2f | %.1f |\n", r.cells, r.coldMs, r.coldCycles, r.warmMs, r.warmCycles);
+		if (gpu != nullptr)
+			std::printf("| %zu | %.2f | %d | %.2f | %.1f | %.2f |\n", r.cells, r.coldMs, r.coldCycles, r.warmMs, r.warmCycles, pressureOnly(n, 4, gpu).warmMs);
+		else
+			std::printf("| %zu | %.2f | %d | %.2f | %.1f | n/a |\n", r.cells, r.coldMs, r.coldCycles, r.warmMs, r.warmCycles);
 		std::fflush(stdout);
 	}
 }
@@ -244,7 +250,10 @@ int main(int argc, char **argv) {
 	}
 	if (argc > 1 && std::string(argv[1]) == "pressure") {
 		std::printf("Pressure on 4 threads (budget ~2 ms at 100k)\n");
-		pressureRows();
+		HeadlessGL context;
+		std::unique_ptr<GpuFluids> fluids;
+		if (context.ready()) fluids = std::make_unique<GpuFluids>();
+		pressureRows(fluids && fluids->isReady() ? fluids.get() : nullptr);
 		return 0;
 	}
 	HeadlessGL				  context;

@@ -226,6 +226,40 @@ int main() {
 			CHECK(onGpu && share < 1e-3f, "GPU fluid forces disagree (%s): %f of particles", name[variant], share);
 		}
 	}
+	{ // liquid pressure on the GPU (M13 stage 2): depth pressure in a still pool, a U-tube levels
+		GpuFluids fluids;
+		MaterialRegistry m;
+		const std::size_t water = m.find("Water"), stone = m.find("Stone");
+		{
+			Settings s; s.world.preset = 0; s.world.width = 64; s.world.height = 32;
+			s.fluids.model = 1; s.thermal.enabled = false; s.thermal.reactions = false; s.atmosphere.enabled = false;
+			s.compute.fluids = 2; s.time.particleSleep = false;
+			World w(s.world, m); w.setFluidEvaluator(&fluids);
+			for (int y = 12; y < 32; ++y) for (int x = 0; x < 64; ++x) w.spawn(water, x, y, false);
+			for (int t = 0; t < 600; ++t) w.step(1.f / 60, s);
+			const float p10 = w.pressureAt(32, 21), p20 = w.pressureAt(32, 31);
+			std::printf("gpu pressure, still pool: p at depth 10 / 20 = %.1f / %.1f (rho g d 500 / 1000), %s, water %zu\n",
+						p10, p20, w.getComputeStatus().pressureReason.c_str(), w.getParticleCount());
+			CHECK(w.getComputeStatus().pressureGpu && std::fabs(p10 - 500) < 50 && std::fabs(p20 - 1000) < 75 && w.getParticleCount() == 1280,
+				  "GPU pressure not hydrostatic: %f %f", p10, p20);
+		}
+		{
+			Settings s; s.world.preset = 0; s.world.width = 64; s.world.height = 72;
+			s.fluids.model = 1; s.thermal.enabled = false; s.thermal.reactions = false; s.atmosphere.enabled = false;
+			s.compute.fluids = 2; s.time.threads = 1;
+			World w(s.world, m); w.setFluidEvaluator(&fluids);
+			for (int y = 8; y < 72; ++y) for (int x = 0; x < 64; ++x) {
+				const bool arms = y >= 16 && y <= 63 && ((x >= 8 && x <= 15) || (x >= 40 && x <= 47));
+				const bool channel = y >= 64 && y <= 67 && x >= 8 && x <= 47;
+				if (!arms && !channel) w.spawn(stone, x, y, false); }
+			for (int y = 24; y <= 67; ++y) for (int x = 8; x <= 47; ++x) if (!w.particleAt(x, y) && (x <= 15 || y >= 64)) w.spawn(water, x, y, false);
+			for (int t = 0; t < 900; ++t) w.step(1.f / 60, s);
+			const auto level = [&](int x0, int x1) { int n = 0; for (int y = 16; y <= 63; ++y) for (int x = x0; x <= x1; ++x) { const Particle *p = w.particleAt(x, y); n += p && p->material == water; } return n / 8.0; };
+			const double left = level(8, 15), right = level(40, 47);
+			std::printf("gpu pressure, u-tube: left %.1f right %.1f rows after 15 s\n", left, right);
+			CHECK(std::fabs(left - right) <= 2.0, "GPU pressure u-tube doesn't level: %.1f vs %.1f", left, right);
+		}
+	}
 	{ // the tree built on the GPU (LBVH) against the direct sum
 		GpuTree tree;
 		CHECK(tree.isReady(), "tree shaders: %s", tree.getError().c_str());

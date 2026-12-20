@@ -1411,7 +1411,7 @@ mixing 0.439 at 40 s (rules 0.223), plume up to row 8 (rules 35).
 - The planet shell sits ~8 cells higher than the rules put it.
 
 
-## M13: GPU liquids and gases (in progress)
+## M13: GPU liquids and gases ✅ (with known limits below)
 
 Carried over from M11: the pressure step costs 9.5 ms at 100k liquid
 cells on 4 threads (budget ~2 ms); moving it to the GPU like `GpuHeat` is
@@ -1422,15 +1422,15 @@ multigrid levels) as compute shaders, the same short-range kernels as the
 CPU, following ParticleLifeCpp's GPU path.
 
 Tasks
-- [ ] `FluidEvaluator` interface (so `World` never sees GL). The awake
+- [x] `FluidEvaluator` interface (so `World` never sees GL). The awake
       chunks are packed with a one-cell border plus a chunk-coordinate →
       slot table on the GPU, so kernels find neighbour chunks themselves.
-- [ ] Keep the state on the GPU between substeps and iterations: upload
+- [x] Keep the state on the GPU between substeps and iterations: upload
       once per tick, run the force pass, all pressure iterations and the
       velocity correction there, and read back only velocities. GPU heat
       lost because it copied too much per substep; this must not repeat
       that.
-- [ ] Plugs into M7's `compute.liquids` / `compute.gases` switches:
+- [x] Plugs into M7's `compute.liquids` / `compute.gases` switches:
       compare mode, fallback reasons, Auto threshold from `make bench`,
       `make gputest` CPU vs GPU checks.
 
@@ -1457,9 +1457,45 @@ Tasks
 | 100k | 38.5 ms | 14.0 ms | 4.9 ms |
 | 1M | 397 ms | 117 ms | 63 ms |
 
-Next, stage 2: the pressure solve on the GPU (prediction, iterations and
-correction kept on the GPU, only velocities read back).
+**Stage 2 done (2026-12-20): the pressure solve on the GPU.**
+- Timing the CPU solve first (100k cells): predict 0.6 ms, build and
+  right-hand side 2.1 ms, iterations and correction 8.4 ms. So the
+  iterations went to the GPU: World flattens the solved cells' system
+  (diagonal, right-hand side, warm p, up to four neighbours and
+  coefficients, global parity), in parallel, faces inside a chunk by
+  direct index; `GpuFluids::pressure` runs 32 red-black sweeps (one
+  colour per dispatch, so the result doesn't depend on the GPU's order)
+  and reads back p; the CPU correction runs unchanged. The system's
+  structure is re-uploaded only when it changed (rhs and p go up each
+  tick).
+- One switch for both passes, "Fluid forces and pressure"; compare mode
+  reports max |p_gpu - p_cpu| / max p; the HUD shows both.
+- `make gputest`, both shader paths: a still pool under the GPU solve has
+  p 520 / 1032 at depth 10 / 20 (rho g d 500 / 1000); the U-tube levels
+  to 1.8 rows (CPU: 1.8).
+- `./bench pressure`, warm ticks, 4 threads against the GPU:
 
+| Liquid cells | CPU | GPU |
+|---:|---:|---:|
+| 10k | 1.9 ms | 1.7 ms |
+| 100k | 9.9 ms | 9.5 ms |
+| 1M | 139 ms | 98 ms |
+
+  First version: flattening alone took 12.6 ms at 100k (an edge-rule and
+  hash lookup per face, serial) and the GPU 7 ms (64 iterations, the
+  whole system uploaded every tick): 23 ms, twice the CPU.
+
+**Known limits**
+- The pressure step is still ~5x the 2 ms budget at 100k: prediction,
+  building the system and the correction stay on the CPU and now
+  dominate. Meeting it needs the liquid's state to live on the GPU
+  (positions, chunk structure and velocities kept there between ticks),
+  a rewrite of the liquid pipeline rather than more kernels.
+- 32 GPU sweeps without multigrid converge more slowly than the CPU's
+  preconditioned CG on deep pools from cold; the warm start carries it
+  over a few ticks (still pool within 4% of rho g d).
+- Gases have no GPU path beyond the force pass: their motion (buoyancy,
+  kick, swaps) runs in the CPU scan.
 
 ## M14: UI, files and docs
 

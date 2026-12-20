@@ -112,6 +112,10 @@ class World : public Object {
 		float		fluidsMs = 0.0f;
 		float		fluidsCompare = 0.0f;
 		float		fluidsMismatch = 0.0f; // share differing > 0.1% of RMS
+		bool		pressureGpu = false;
+		std::string pressureReason = "CPU";
+		std::size_t pressureCells = 0;
+		float		pressureCompare = 0.0f; // max |p_gpu - p_cpu| / max |p_cpu|
 		std::string treeReason = "CPU";
 		std::string scanReason = "CPU";
 		std::string reactionsReason = "CPU";
@@ -300,6 +304,7 @@ class World : public Object {
 	static constexpr std::size_t _gpuMinSamples = 2048;
 	static constexpr std::size_t _gpuMinMasses = 16384;
 	static constexpr std::size_t _gpuMinFluid = 4096;
+	static constexpr int		 _gpuPressureIterations = 32;
 	static constexpr std::size_t _maxUndo = 32;
 	static constexpr std::size_t _maxUndoParticles = 4000000;
 	static constexpr std::size_t _historyLength = 600;

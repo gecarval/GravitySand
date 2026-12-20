@@ -35,7 +35,24 @@ class FluidEvaluator {
 		std::vector<float> pairTable;
 	};
 
+	// The liquid pressure system (M11) for the solved cells, flattened:
+	// diag[i] p[i] - sum_k coef[4i+k] p[neighbour[4i+k]] = rhs[i], with
+	// neighbour -1 where a face carries no solved neighbour. `colour` is
+	// the cell's global (x + y) parity: red-black sweeps, each colour
+	// reading only the other, so the result doesn't depend on the order.
+	struct PressureJob {
+		int						  iterations = 0;
+		std::vector<std::int32_t> neighbour;
+		std::vector<float>		  coef;
+		std::vector<float>		  diag;
+		std::vector<float>		  rhs;
+		std::vector<float>		  p; // warm start
+		std::vector<std::int32_t> colour;
+	};
+
 	virtual ~FluidEvaluator() = default;
+	virtual bool pressure(const PressureJob &job, std::vector<float> &p,
+						  std::string &reason) = 0;
 	// Forces (x, y per compact particle; zero where no cell asked).
 	virtual bool forces(const ForceJob &job, std::vector<float> &out,
 						std::string &reason) = 0;

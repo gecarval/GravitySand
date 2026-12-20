@@ -108,9 +108,38 @@ void main() {
 }
 )";
 
-GLuint compile(std::string &error) {
+// One red-black half-sweep of the pressure system: the cells of one colour
+// take (rhs + sum coef * p_neighbour) / diag, reading only the other
+// colour, so the result is the same whatever order the GPU runs them in.
+constexpr const char *pressureSource = R"(
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer NeighbourBuffer { int neighbours[]; };
+layout(std430, binding = 1) readonly buffer CoefBuffer { float coefs[]; };
+layout(std430, binding = 2) readonly buffer DiagBuffer { float diags[]; };
+layout(std430, binding = 3) readonly buffer RhsBuffer { float rhss[]; };
+layout(std430, binding = 4) readonly buffer ColourBuffer { int colours[]; };
+layout(std430, binding = 5) buffer PressureBuffer { float pressures[]; };
+
+uniform uint cellCount;
+uniform int  colour;
+
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= cellCount || colours[i] != colour) return;
+	float sum = rhss[i];
+	for (int k = 0; k < 4; ++k) {
+		int n = neighbours[4u * i + uint(k)];
+		if (n >= 0) sum += coefs[4u * i + uint(k)] * pressures[n];
+	}
+	float d = diags[i];
+	if (d > 0.0) pressures[i] = sum / d;
+}
+)";
+
+GLuint compile(const char *source, const char *name, std::string &error) {
 	const GLuint shader = gl::CreateShader(GL_COMPUTE_SHADER);
-	const char	*sources[] = {gl::shaderHeader(GL_COMPUTE_SHADER), forceSource};
+	const char	*sources[] = {gl::shaderHeader(GL_COMPUTE_SHADER), source};
 	gl::ShaderSource(shader, 2, sources, nullptr);
 	gl::CompileShader(shader);
 	GLint ok = 0;
@@ -118,7 +147,7 @@ GLuint compile(std::string &error) {
 	if (!ok) {
 		char log[1024] = {};
 		gl::GetShaderInfoLog(shader, sizeof(log), nullptr, log);
-		error = std::string("fluid force shader: ") + log;
+		error = std::string(name) + " shader: " + log;
 		gl::DeleteShader(shader);
 		return 0;
 	}
@@ -130,7 +159,7 @@ GLuint compile(std::string &error) {
 	if (!ok) {
 		char log[1024] = {};
 		gl::GetProgramInfoLog(program, sizeof(log), nullptr, log);
-		error = std::string("fluid force link: ") + log;
+		error = std::string(name) + " link: " + log;
 		gl::DeleteProgram(program);
 		return 0;
 	}
@@ -140,14 +169,24 @@ GLuint compile(std::string &error) {
 } // namespace
 
 GpuFluids::GpuFluids()
-	: _program(0), _buffers{}, _capacity{}, _locations{}, _maxBlockBytes(0),
-	  _lastMs(0.0f) {
+	: _program(0), _buffers{}, _capacity{}, _pressureProgram(0),
+	  _pressureBuffers{}, _pressureCapacity{}, _pressureLocations{},
+	  _locations{}, _maxBlockBytes(0), _lastMs(0.0f) {
 	if (gl::CreateShader == nullptr) {
 		_error = "no compute support";
 		return;
 	}
-	_program = compile(_error);
+	_program = compile(forceSource, "fluid force", _error);
 	if (_program == 0) return;
+	_pressureProgram = compile(pressureSource, "pressure", _error);
+	if (_pressureProgram == 0) {
+		gl::DeleteProgram(_program);
+		_program = 0;
+		return;
+	}
+	_pressureLocations[0] = gl::GetUniformLocation(_pressureProgram, "cellCount");
+	_pressureLocations[1] = gl::GetUniformLocation(_pressureProgram, "colour");
+	gl::GenBuffers(PressureSlots, _pressureBuffers);
 	const char *names[] = {"size", "reach", "cellCount", "materials", "invDt"};
 	for (int i = 0; i < 5; ++i)
 		_locations[i] = gl::GetUniformLocation(_program, names[i]);
@@ -161,16 +200,25 @@ GpuFluids::~GpuFluids() noexcept {
 		gl::DeleteBuffers(Slots, _buffers);
 	if (gl::DeleteProgram != nullptr && _program != 0)
 		gl::DeleteProgram(_program);
+	if (gl::DeleteBuffers != nullptr && _pressureBuffers[0] != 0)
+		gl::DeleteBuffers(PressureSlots, _pressureBuffers);
+	if (gl::DeleteProgram != nullptr && _pressureProgram != 0)
+		gl::DeleteProgram(_pressureProgram);
 }
 
 bool GpuFluids::upload(int slot, const void *data, std::size_t bytes) {
+	return uploadTo(_buffers[slot], _capacity[slot], data, bytes);
+}
+
+bool GpuFluids::uploadTo(GLuint buffer, std::size_t &capacity, const void *data,
+						 std::size_t bytes) {
 	if (bytes > static_cast<std::size_t>(_maxBlockBytes)) return false;
-	gl::BindBuffer(GL_SHADER_STORAGE_BUFFER, _buffers[slot]);
-	if (bytes > _capacity[slot] || _capacity[slot] == 0) {
+	gl::BindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+	if (bytes > capacity || capacity == 0) {
 		const std::size_t size = std::max<std::size_t>(bytes, 16);
 		gl::BufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(size),
 					   nullptr, GL_DYNAMIC_DRAW);
-		_capacity[slot] = size;
+		capacity = size;
 	}
 	if (bytes > 0 && data != nullptr)
 		gl::BufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
@@ -224,6 +272,62 @@ bool GpuFluids::forces(const ForceJob &job, std::vector<float> &out,
 	_lastMs = std::chrono::duration<float, std::milli>(
 				  std::chrono::steady_clock::now() - start)
 				  .count();
+	return true;
+}
+
+bool GpuFluids::pressure(const PressureJob &job, std::vector<float> &p,
+						 std::string &reason) {
+	PROFILE_ZONE("GpuFluids::pressure");
+	if (_pressureProgram == 0) {
+		reason = _error.empty() ? "GPU not ready" : _error;
+		return false;
+	}
+	const std::size_t count = job.diag.size();
+	const auto		  put = [&](int slot, const void *data, std::size_t bytes) {
+		 return uploadTo(_pressureBuffers[slot], _pressureCapacity[slot], data, bytes);
+	};
+	const bool same = job.neighbour == _lastNeighbour && job.coef == _lastCoef &&
+					  job.diag == _lastDiag && job.colour == _lastColour;
+	bool	   fits = true;
+	if (!same) {
+		fits = put(Neighbour, job.neighbour.data(), job.neighbour.size() * 4) &&
+			   put(Coef, job.coef.data(), job.coef.size() * 4) &&
+			   put(Diag, job.diag.data(), count * 4) &&
+			   put(Colour, job.colour.data(), count * 4);
+		if (fits) {
+			_lastNeighbour = job.neighbour;
+			_lastCoef = job.coef;
+			_lastDiag = job.diag;
+			_lastColour = job.colour;
+		}
+	}
+	fits = fits && put(Rhs, job.rhs.data(), count * 4) &&
+		   put(Pressure, job.p.data(), count * 4);
+	if (!fits) {
+		reason = "buffers above the driver's SSBO limit";
+		return false;
+	}
+	for (int slot = 0; slot < PressureSlots; ++slot)
+		gl::BindBufferBase(GL_SHADER_STORAGE_BUFFER, static_cast<GLuint>(slot),
+						   _pressureBuffers[slot]);
+	gl::UseProgram(_pressureProgram);
+	gl::Uniform1ui(_pressureLocations[0], static_cast<GLuint>(count));
+	const GLuint groups = static_cast<GLuint>((count + 255) / 256);
+	for (int iteration = 0; iteration < job.iterations && groups > 0; ++iteration)
+		for (int colour = 0; colour < 2; ++colour) {
+			gl::Uniform1i(_pressureLocations[1], colour);
+			gl::DispatchCompute(groups, 1, 1);
+			gl::MemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+		}
+	gl::MemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+	gl::UseProgram(0);
+	p.resize(count);
+	if (count > 0) {
+		gl::BindBuffer(GL_SHADER_STORAGE_BUFFER, _pressureBuffers[Pressure]);
+		gl::GetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
+							 static_cast<GLsizeiptr>(count * 4), p.data());
+	}
+	gl::BindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 	return true;
 }
 

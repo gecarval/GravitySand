@@ -40,6 +40,8 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
+#include <unordered_map>
 #include <omp.h>
 
 struct PressureWork {
@@ -736,6 +738,144 @@ World &World::solvePressure(const StepContext &context,
 			std::copy(kept + ly * size, kept + (ly + 1) * size, p + halo(0, ly));
 	}
 
+	// M13: the GPU can solve the flattened system (red-black sweeps from
+	// the warm start) instead of the CPU's preconditioned CG; the CPU
+	// correction below then works from the pressures it returns. Compare
+	// mode runs both and keeps the CPU's.
+	bool						 gpuSolved = false;
+	std::vector<float>			 gpuP;
+	std::vector<std::int32_t>	 flatOf;
+	{
+		std::size_t solvedCells = 0;
+		for (long c = 0; c < active; ++c)
+			for (const float m : solving[static_cast<std::size_t>(c)]->levels[0].mask)
+				solvedCells += m > 0.0f;
+		_compute.pressureCells = solvedCells;
+		_compute.pressureGpu = false;
+		_compute.pressureCompare = 0.0f;
+		_compute.pressureReason = "CPU";
+		bool wantGpu = false;
+		switch (_computeModes.getFluids()) {
+		case Settings::Compute::Cpu:
+			_compute.pressureReason = "CPU (chosen)";
+			break;
+		case Settings::Compute::Gpu:
+			wantGpu = true;
+			break;
+		case Settings::Compute::Auto:
+			wantGpu = _fluidEvaluator != nullptr && solvedCells >= _gpuMinFluid;
+			if (!wantGpu)
+				_compute.pressureReason =
+					_fluidEvaluator == nullptr
+						? "CPU (auto: no GPU compute)"
+						: "CPU (auto: under " + std::to_string(_gpuMinFluid) + " cells)";
+			break;
+		}
+		if (wantGpu && _fluidEvaluator == nullptr)
+			_compute.pressureReason = "CPU (GPU unavailable)";
+		if ((wantGpu || _computeModes.compareFluids) && _fluidEvaluator != nullptr &&
+			solvedCells > 0) {
+			std::unordered_map<const Chunk *, long> blockOf;
+			for (long c = 0; c < active; ++c)
+				blockOf[solving[static_cast<std::size_t>(c)]->chunk] = c;
+			flatOf.assign(static_cast<std::size_t>(active * cellCount), -1);
+			FluidEvaluator::PressureJob job;
+			job.iterations = _gpuPressureIterations;
+			for (long c = 0; c < active; ++c) {
+				const Level &v = solving[static_cast<std::size_t>(c)]->levels[0];
+				for (std::int32_t at = 0; at < cellCount; ++at)
+					if (v.mask[static_cast<std::size_t>(at)] > 0.0f)
+						flatOf[static_cast<std::size_t>(c * cellCount + at)] =
+							static_cast<std::int32_t>(job.diag.size()),
+						job.diag.push_back(v.diag[static_cast<std::size_t>(at)]);
+			}
+			job.rhs.resize(job.diag.size());
+			job.p.resize(job.diag.size());
+			job.colour.resize(job.diag.size());
+			job.neighbour.assign(job.diag.size() * 4, -1);
+			job.coef.assign(job.diag.size() * 4, 0.0f);
+			// Faces inside a chunk index directly; only border cells look
+			// across, through the chunk's 3 x 3 neighbours found once (or
+			// the edge rules past a Fixed world's edge).
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads) if (active > 1)
+			for (long c = 0; c < active; ++c) {
+				Block			  &b = *solving[static_cast<std::size_t>(c)];
+				const Level		  &v = b.levels[0];
+				const std::int32_t gx0 = b.chunk->chunkX << _shift;
+				const std::int32_t gy0 = b.chunk->chunkY << _shift;
+				long			   around[9];
+				for (int j = 0; j < 3; ++j)
+					for (int k = 0; k < 3; ++k) {
+						const auto found = blockOf.find(
+							findChunk(b.chunk->chunkX + k - 1, b.chunk->chunkY + j - 1));
+						around[j * 3 + k] = found == blockOf.end() ? -1 : found->second;
+					}
+				const std::int32_t *own = flatOf.data() + c * cellCount;
+				for (std::int32_t at = 0; at < cellCount; ++at) {
+					const std::int32_t i = own[at];
+					if (i < 0) continue;
+					const std::int32_t lx = at & _mask, ly = at >> _shift;
+					const std::size_t  u = static_cast<std::size_t>(i);
+					job.rhs[u] = b.rhs[static_cast<std::size_t>(at)];
+					job.p[u] = b.p[static_cast<std::size_t>(halo(lx, ly))];
+					job.colour[u] = (gx0 + lx + gy0 + ly) & 1;
+					for (int k = 0; k < 4; ++k) {
+						const float coef = v.coef[k][static_cast<std::size_t>(at)];
+						if (coef == 0.0f) continue;
+						const std::int32_t nx = lx + faceX[k], ny = ly + faceY[k];
+						std::int32_t	   j = -1;
+						const std::int32_t gx = gx0 + nx, gy = gy0 + ny;
+						if (nx >= 0 && ny >= 0 && nx < size && ny < size &&
+							(!fixed || (gx >= 0 && gy >= 0 && gx < width && gy < height))) {
+							j = own[(ny << _shift) | nx];
+						} else if (!fixed ||
+								   (gx >= 0 && gy >= 0 && gx < width && gy < height)) {
+							const long n = around[((gy >> _shift) - b.chunk->chunkY + 1) * 3 +
+												  (gx >> _shift) - b.chunk->chunkX + 1];
+							if (n >= 0)
+								j = flatOf[static_cast<std::size_t>(n * cellCount + local(gx, gy))];
+						} else {
+							const Target target = edges(gx, gy);
+							if (target.cell != Cell::Free) continue;
+							const auto found =
+								blockOf.find(findChunk(target.x >> _shift, target.y >> _shift));
+							if (found != blockOf.end())
+								j = flatOf[static_cast<std::size_t>(found->second * cellCount +
+																	local(target.x, target.y))];
+						}
+						if (j < 0) continue;
+						job.neighbour[u * 4 + static_cast<std::size_t>(k)] = j;
+						job.coef[u * 4 + static_cast<std::size_t>(k)] = coef;
+					}
+				}
+			}
+			std::string reason;
+			if (_fluidEvaluator->pressure(job, gpuP, reason)) {
+				if (wantGpu && !_computeModes.compareFluids) {
+					for (long c = 0; c < active; ++c) {
+						Block &b = *solving[static_cast<std::size_t>(c)];
+						for (std::int32_t at = 0; at < cellCount; ++at) {
+							const std::int32_t i = flatOf[static_cast<std::size_t>(c * cellCount + at)];
+							if (i >= 0)
+								b.p[static_cast<std::size_t>(halo(at & _mask, at >> _shift))] =
+									gpuP[static_cast<std::size_t>(i)];
+						}
+					}
+					gpuSolved = true;
+				}
+				if (wantGpu) {
+					_compute.pressureGpu = true;
+					_compute.pressureReason = _computeModes.compareFluids
+												  ? "GPU (compare: CPU result kept)"
+												  : "GPU";
+				}
+			} else if (wantGpu) {
+				_compute.pressureReason = "CPU (GPU failed: " + reason + ")";
+				gpuP.clear();
+			}
+		}
+	}
+
 	// Conjugate gradients on A p = rhs, preconditioned by one V-cycle per
 	// iteration. The residual is the volume a cell would gain or lose this
 	// tick, in cells.
@@ -854,7 +994,7 @@ World &World::solvePressure(const StepContext &context,
 			for (long c = 0; c < active; ++c) scale = std::max(scale, block(c).scale);
 			tolerance = std::max(_pressureTolerance / volume,
 								 2.0f * std::numeric_limits<float>::epsilon() * scale);
-			done = done || largest() < tolerance;
+			done = done || gpuSolved || largest() < tolerance;
 		}
 		if (!done) {
 			vcycle();
@@ -1038,6 +1178,22 @@ World &World::solvePressure(const StepContext &context,
 		}
 	}
 	_pressureIterations = vcycles;
+	// Compare mode: the largest CPU/GPU pressure difference, relative to the
+	// largest CPU pressure.
+	if (_computeModes.compareFluids && !gpuP.empty()) {
+		float worst = 0.0f, largestP = 0.0f;
+		for (long c = 0; c < active; ++c) {
+			const Block &b = *solving[static_cast<std::size_t>(c)];
+			for (std::int32_t at = 0; at < cellCount; ++at) {
+				const std::int32_t i = flatOf[static_cast<std::size_t>(c * cellCount + at)];
+				if (i < 0) continue;
+				const float cpu = b.chunk->pressure[static_cast<std::size_t>(at)];
+				largestP = std::max(largestP, std::fabs(cpu));
+				worst = std::max(worst, std::fabs(cpu - gpuP[static_cast<std::size_t>(i)]));
+			}
+		}
+		_compute.pressureCompare = largestP > 0.0f ? worst / largestP : 0.0f;
+	}
 	for (Block *block : solving)
 		for (std::size_t i = 0; i + 1 < block->wake.size(); i += 2) {
 			const Target target = edges(block->wake[i], block->wake[i + 1]);

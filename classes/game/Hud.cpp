@@ -199,6 +199,13 @@ std::vector<std::string> Hud::computeLines(const Frame &frame) const {
 			fluids += TextFormat(", CPU/GPU max diff %.4f of RMS",
 								 status.fluidsCompare);
 		lines.push_back(fluids);
+		std::string pressure = TextFormat("Pressure: %s, %zu cells in %.2f ms",
+										  status.pressureReason.c_str(),
+										  status.pressureCells, timings.pressure);
+		if (modes.compareFluids)
+			pressure += TextFormat(", CPU/GPU max diff %.3f of max p",
+								   status.pressureCompare);
+		lines.push_back(pressure);
 	}
 	lines.push_back(TextFormat("Scan: %s, %.2f ms", status.scanReason.c_str(),
 							   timings.scan));
