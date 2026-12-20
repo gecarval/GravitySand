@@ -780,7 +780,7 @@ World &World::solvePressure(const StepContext &context,
 				blockOf[solving[static_cast<std::size_t>(c)]->chunk] = c;
 			flatOf.assign(static_cast<std::size_t>(active * cellCount), -1);
 			FluidEvaluator::PressureJob job;
-			job.iterations = _gpuPressureIterations;
+			job.iterations = std::max(1, static_cast<int>(settings.fluids.gpuSweeps));
 			for (long c = 0; c < active; ++c) {
 				const Level &v = solving[static_cast<std::size_t>(c)]->levels[0];
 				for (std::int32_t at = 0; at < cellCount; ++at)
@@ -876,6 +876,7 @@ World &World::solvePressure(const StepContext &context,
 		}
 	}
 
+	const int cycleCap = std::max(1, static_cast<int>(settings.fluids.pressureCycles));
 	// Conjugate gradients on A p = rhs, preconditioned by one V-cycle per
 	// iteration. The residual is the volume a cell would gain or lose this
 	// tick, in cells.
@@ -1069,7 +1070,7 @@ World &World::solvePressure(const StepContext &context,
 			{
 				++cycles;
 				done = largest() < tolerance ||
-					   cycles >= _pressureCap;
+					   cycles >= cycleCap;
 			}
 			if (done) break;
 			vcycle();

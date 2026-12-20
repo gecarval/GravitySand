@@ -124,7 +124,7 @@ Settings::Settings() {
 	number(worldSection, "seed", "Seed", world.seed, 0, 9999999, 1);
 	choice(worldSection, "preset", "Starting preset", world.preset,
 		   {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain",
-			"Binary"});
+			"Binary", "Dam break", "U-tube", "Gas chamber"});
 	number(worldSection, "maxParticles", "Particle limit", world.maxParticles,
 		   10000, 4000000, 10000);
 
@@ -218,11 +218,20 @@ Settings::Settings() {
 	number(fluidsSection, "thermalKick", "Gas thermal kick (× sqrt K)",
 		   fluids.thermalKick, 0, 100, 1)
 		.visible = [this] { return fluids.getModel() == FluidModel::Forces; };
+	number(fluidsSection, "pressureCycles", "Pressure V-cycles per tick (CPU)",
+		   fluids.pressureCycles, 1, 20, 1)
+		.visible = [this] { return fluids.getModel() == FluidModel::Forces; };
+	number(fluidsSection, "gpuSweeps", "Pressure sweeps per tick (GPU)",
+		   fluids.gpuSweeps, 4, 256, 4)
+		.visible = [this] { return fluids.getModel() == FluidModel::Forces; };
+	number(fluidsSection, "forceCap", "Force cap (cells/s2, 0 = none)",
+		   fluids.forceCap, 0, 5000, 10)
+		.visible = [this] { return fluids.getModel() == FluidModel::Forces; };
 
 	Section &renderSection = addSection("render", "Render");
 	choice(renderSection, "mode", "Colour by", render.mode,
 		   {"Material", "Temperature", "Velocity", "Density", "Sleeping",
-			"Body", "Force"});
+			"Body", "Force", "Pressure"});
 	number(renderSection, "fpsLimit", "FPS limit (0 = none)", render.fpsLimit,
 		   0, 360, 1);
 	number(renderSection, "uiScale", "UI scale", render.uiScale, 0.75f, 3,

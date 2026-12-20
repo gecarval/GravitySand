@@ -256,7 +256,6 @@ class World : public Object {
 	// Stop when no cell gains or loses more than this volume (cells) per
 	// tick, or after this many multigrid V-cycles.
 	static constexpr float								_pressureTolerance = 1e-6f;
-	static constexpr int								_pressureCap = 3;
 	// Chunk textures live in a few large atlases, so chunks drawn with the
 	// same one batch into one draw call. Freed chunks give their slot back.
 	std::vector<Texture2D>								_atlases;
@@ -304,7 +303,6 @@ class World : public Object {
 	static constexpr std::size_t _gpuMinSamples = 2048;
 	static constexpr std::size_t _gpuMinMasses = 16384;
 	static constexpr std::size_t _gpuMinFluid = 4096;
-	static constexpr int		 _gpuPressureIterations = 32;
 	static constexpr std::size_t _maxUndo = 32;
 	static constexpr std::size_t _maxUndoParticles = 4000000;
 	static constexpr std::size_t _historyLength = 600;

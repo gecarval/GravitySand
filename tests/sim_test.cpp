@@ -466,11 +466,12 @@ static void m6(const MaterialRegistry &m) {
 	  w.erase(3, 50); CHECK(w.getTracked() == nullptr, "tracked particle removed but still tracked");
 	  CHECK(!w.track(70, 70) && w.getTracked() == nullptr, "tracking an empty cell"); }
 	{ // every preset builds and runs, Fixed and Infinite
-	  const char *names[] = {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain", "Binary"};
-	  for (size_t preset = 0; preset < 7; ++preset)
+	  const char *names[] = {"Empty", "Flat ground", "Planet", "Hourglass", "Volcano", "Rain", "Binary", "Dam break", "U-tube", "Gas chamber"};
+	  for (size_t preset = 0; preset < 10; ++preset)
 		  for (size_t mode = 0; mode < 2; ++mode) {
 			  const bool nbody = preset == 2 || preset == 6;
 			  Settings t; t.world.preset = preset; t.world.mode = mode; t.gravity.nbody = nbody; t.gravity.uniform = !nbody;
+			  t.fluids.model = preset >= 7 ? 1 : 0; // the liquid and gas scenes run on forces
 			  World w(t.world, m, &table);
 			  const size_t n = w.getParticleCount();
 			  run(w, t, 240, names[preset]);

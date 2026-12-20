@@ -24,7 +24,10 @@ class Settings : public Object {
 		Hourglass,
 		Volcano,
 		Rain,
-		Binary
+		Binary,
+		DamBreak,
+		UTube,
+		GasChamber
 	};
 
 	struct Time {
@@ -102,6 +105,9 @@ class Settings : public Object {
 		float		radius = 2.0f;
 		// Random acceleration on a gas cell per tick, × sqrt(T in kelvin).
 		float		thermalKick = 32.0f;
+		float		pressureCycles = 3.0f; // CPU: V-cycles per tick at most
+		float		gpuSweeps = 32.0f;	   // GPU: red-black sweeps per tick
+		float		forceCap = 0.0f;	   // largest neighbour force, 0 = none
 
 		FluidModel getModel() const noexcept;
 	};
@@ -113,7 +119,8 @@ class Settings : public Object {
 		Density,
 		Sleeping,
 		Body,
-		Force
+		Force,
+		Pressure
 	};
 
 	struct Render {

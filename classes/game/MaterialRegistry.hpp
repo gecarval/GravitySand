@@ -56,6 +56,8 @@ class MaterialRegistry : public Object {
 	std::size_t		size() const noexcept;
 	std::size_t		find(std::string_view name) const noexcept;
 	float			mix(std::size_t a, std::size_t b) const noexcept;
+	// Sets the pair's mix on both sides (1 removes the exception).
+	void			setMix(std::size_t a, std::size_t b, float value);
 
 	static std::string_view defaults() noexcept;
 

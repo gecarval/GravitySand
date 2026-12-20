@@ -16,6 +16,7 @@ inline constexpr float maxSpeed = 120.0f;
 inline constexpr float minDensityLog = -4.0f;
 inline constexpr float maxDensityLog = 1.0f;
 inline constexpr float maxForce = 100.0f;
+inline constexpr float maxPressure = 2000.0f; // about 40 rows of water
 
 inline raylib::Color sample(float t) {
 	static constexpr std::array<::Color, 5> stops = {{
@@ -48,6 +49,10 @@ inline float speed(float cellsPerSecond) {
 }
 
 // Square root, so the weak cohesion pulls still show next to repulsion.
+inline float pressure(float p) {
+	return std::sqrt(std::clamp(p / maxPressure, 0.0f, 1.0f));
+}
+
 inline float force(float cellsPerSecond2) {
 	return std::sqrt(std::clamp(cellsPerSecond2 / maxForce, 0.0f, 1.0f));
 }

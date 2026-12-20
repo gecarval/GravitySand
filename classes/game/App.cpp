@@ -310,6 +310,13 @@ App &App::applyScenarioGravity() {
 	using P = Settings::Preset;
 	const P preset = _settings.world.getPreset();
 	if (preset == P::Empty || preset == P::FlatGround) return *this;
+	// The liquid and gas scenes are made to show the Forces model.
+	const bool fluidScene =
+		preset == P::DamBreak || preset == P::UTube || preset == P::GasChamber;
+	if (fluidScene && _settings.fluids.getModel() != Settings::FluidModel::Forces) {
+		_settings.setChoice(*_settings.findEntry("fluids", "model"), 1);
+		_notes.push(Notifications::Level::Info, "Fluid model: Forces for this preset");
+	}
 	const bool nbody = preset == P::Planet || preset == P::Binary;
 	const bool bodies = preset != P::Binary || _settings.gravity.bodyMotion;
 	if (_settings.gravity.nbody == nbody && _settings.gravity.uniform == !nbody &&

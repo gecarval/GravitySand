@@ -444,6 +444,11 @@ const Hud &Hud::drawLegend(const Frame &frame) const {
 	case Settings::RenderMode::Body:
 		title = "A colour per body   Dark: loose";
 		break;
+	case Settings::RenderMode::Pressure:
+		title = "Liquid pressure (sqrt)   Dark: not liquid";
+		low = "0";
+		high = TextFormat("%.0f", Heatmap::maxPressure);
+		break;
 	case Settings::RenderMode::Force:
 		title = "Neighbour force (sqrt)   Dark: none";
 		low = "0";

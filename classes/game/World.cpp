@@ -776,6 +776,61 @@ World &World::spawnPreset() {
 											  lakeWidth, depth * 0.8f));
 		break;
 	}
+	case Settings::Preset::DamBreak: {
+		// A tall block of water against the left wall, nothing holding it.
+		const float depth = std::floor(area.height * 0.08f);
+		fillRect(stone, raylib::Rectangle(area.x, floor - depth, area.width, depth));
+		fillRect(water, raylib::Rectangle(area.x, area.y + area.height * 0.25f,
+										  area.width * 0.2f,
+										  area.height * 0.75f - depth));
+		break;
+	}
+	case Settings::Preset::UTube: {
+		// A stone U: water fills the left arm and the channel, so pressure
+		// pushes the right arm up until both are level.
+		const float	 armWidth = std::max(6.0f, std::floor(area.width * 0.06f));
+		const float	 top = area.y + area.height * 0.15f;
+		const float	 channelTop = area.y + area.height * 0.8f;
+		const float	 channelBottom = area.y + area.height * 0.88f;
+		const float	 leftArm = centreX - area.width * 0.2f;
+		const float	 rightArm = centreX + area.width * 0.2f - armWidth;
+		const auto	 hollow = [&](float x, float y) {
+			 const bool arms = y >= top && y < channelTop &&
+							   ((x >= leftArm && x < leftArm + armWidth) ||
+								(x >= rightArm && x < rightArm + armWidth));
+			 const bool channel = y >= channelTop && y < channelBottom &&
+								  x >= leftArm && x < rightArm + armWidth;
+			 return arms || channel;
+		};
+		const raylib::Rectangle block(leftArm - 4, top - 4,
+									  rightArm + armWidth + 8 - leftArm,
+									  channelBottom + 4 - (top - 4));
+		fillWhere(stone, block, [&](float x, float y) { return !hollow(x, y); });
+		fillWhere(water, block, [&](float x, float y) {
+			return hollow(x, y) &&
+				   (y >= channelTop || (x < leftArm + armWidth && y > top + (channelTop - top) * 0.3f));
+		});
+		break;
+	}
+	case Settings::Preset::GasChamber: {
+		// A stone chamber full of vapour with a one-cell gap in its roof.
+		const std::size_t vapour = _materials.find("Water vapour");
+		const float		  left = area.x + area.width * 0.3f;
+		const float		  right = area.x + area.width * 0.7f;
+		const float		  top = area.y + area.height * 0.4f;
+		const float		  bottom = area.y + area.height * 0.9f;
+		const raylib::Rectangle box(left, top, right - left, bottom - top);
+		const float		  gap = std::floor(centreX);
+		fillWhere(stone, box, [&](float x, float y) {
+			const bool wall = x < left + 2 || x >= right - 2 || y >= bottom - 2 ||
+							  (y < top + 2 && std::floor(x) != gap);
+			return wall;
+		});
+		fillWhere(vapour, box, [&](float x, float y) {
+			return x >= left + 2 && x < right - 2 && y >= top + 2 && y < bottom - 2;
+		});
+		break;
+	}
 	case Settings::Preset::Rain: {
 		// Ground and a pond, with a cloud layer up at the cloud band.
 		const float depth = std::floor(area.height * 0.15f);
@@ -1406,6 +1461,15 @@ raylib::Color World::pixelFor(const Chunk &chunk, const Particle &particle) cons
 		const raylib::Color base = substance.colorOf(particle);
 		return asleep ? raylib::Color(base.r / 4, base.g / 4, base.b / 4, 255)
 					  : raylib::Color(80, 230, 110, 255);
+	}
+	case Settings::RenderMode::Pressure: {
+		// The liquid's solved pressure (M11); everything else dim.
+		const std::size_t cell = local(particle.x, particle.y);
+		if (substance.getKind() == Substance::Kind::Liquid &&
+			cell < chunk.pressure.size())
+			return Heatmap::sample(Heatmap::pressure(chunk.pressure[cell]));
+		const raylib::Color base = substance.colorOf(particle);
+		return raylib::Color(base.r / 5, base.g / 5, base.b / 5, 255);
 	}
 	case Settings::RenderMode::Force: {
 		const std::size_t index =

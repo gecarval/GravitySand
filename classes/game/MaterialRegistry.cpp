@@ -511,3 +511,19 @@ float MaterialRegistry::mix(std::size_t a, std::size_t b) const noexcept {
 	if (a >= n || b >= n || _mix.size() != n * n) return 1.0f;
 	return _mix[a * n + b];
 }
+
+void MaterialRegistry::setMix(std::size_t a, std::size_t b, float value) {
+	const std::size_t n = _materials.size();
+	if (a >= n || b >= n) return;
+	_mixMaps.resize(n);
+	value = std::clamp(value, 0.0f, 1.0f);
+	const auto put = [&](std::size_t self, const std::string &other) {
+		MixMap &map = _mixMaps[self];
+		std::erase_if(map, [&](const auto &entry) { return entry.first == other; });
+		if (value < 1.0f) map.emplace_back(other, value);
+	};
+	put(a, _materials[b]->getName());
+	put(b, _materials[a]->getName());
+	std::vector<std::string> ignored;
+	buildMix(ignored);
+}

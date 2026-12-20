@@ -189,6 +189,18 @@ SettingsPanel &SettingsPanel::buildMaterialsPage() {
 				   &P::range);
 	materialSlider(page, "Viscosity (forces)", 0.0f, 1.0f, 0.01f,
 				   &P::viscosity);
+	// Mix exceptions: pick the other material, then 1 = mixes freely (no
+	// exception), below 1 they keep apart (0: oil on water).
+	page.add<Dropdown>(
+		"Mix with", names, [this] { return _mixPartner; },
+		[this](std::size_t index) { _mixPartner = index; });
+	page.add<Slider>(
+		"Mix with that material (1 = freely)", 0.0f, 1.0f, 0.05f,
+		[this] { return _materials.mix(_editedMaterial, _mixPartner); },
+		[this](float value) {
+			_materials.setMix(_editedMaterial, _mixPartner, value);
+			if (_actions.materialsChanged) _actions.materialsChanged();
+		});
 	materialSlider(page, "Colour variation", 0.0f, 0.5f, 0.01f, &P::shade);
 	materialToggle(page, "Rigid (never moves)", &P::rigid);
 	materialToggle(page, "Gas settles in a band", &P::band);

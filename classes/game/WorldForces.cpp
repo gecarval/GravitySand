@@ -121,6 +121,18 @@ World &World::computeForces(const StepContext &context,
 	const long jobs = static_cast<long>(chunks.size());
 	const auto start = std::chrono::steady_clock::now();
 
+	// The force cap (0 = none) limits each particle's neighbour force.
+	const auto capForces = [&]() {
+		const float cap = settings.fluids.forceCap;
+		if (cap <= 0.0f) return;
+		for (Force &force : _forces) {
+			const float size2 = force.x * force.x + force.y * force.y;
+			if (size2 <= cap * cap) continue;
+			const float scale = cap / std::sqrt(size2);
+			force.x *= scale;
+			force.y *= scale;
+		}
+	};
 	// GPU (M13): Auto above a particle count, or when chosen; compare mode
 	// runs both and keeps the CPU result.
 	std::size_t awakeFluid = 0;
@@ -254,6 +266,7 @@ World &World::computeForces(const StepContext &context,
 	}
 	if (gpuDone && !_computeModes.compareFluids) {
 		_forces = std::move(gpuForces);
+		capForces();
 		_compute.fluidsMs = std::chrono::duration<float, std::milli>(
 								std::chrono::steady_clock::now() - start)
 								.count();
@@ -400,6 +413,7 @@ World &World::computeForces(const StepContext &context,
 		_compute.fluidsMismatch =
 			awakeFluid > 0 ? static_cast<float>(off) / awakeFluid : 0.0f;
 	}
+	capForces();
 	_compute.fluidsMs = std::chrono::duration<float, std::milli>(
 							std::chrono::steady_clock::now() - start)
 							.count();

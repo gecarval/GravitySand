@@ -54,6 +54,7 @@ class SettingsPanel : public Object {
 	Files					 _files;
 	Actions					 _actions;
 	std::size_t				 _editedMaterial;
+	std::size_t				 _mixPartner = 0;
 	std::size_t				 _editedReaction;
 	FlexBox					 _panel;
 	std::vector<FlexBox *>	 _pages;
