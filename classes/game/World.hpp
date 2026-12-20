@@ -263,7 +263,11 @@ class World : public Object {
 	static constexpr int   _freeAfterTicks = 600;
 	static constexpr float _restSpeed = 0.01f;
 	static constexpr float _forceWakeSpeed = 0.5f;
+	static constexpr float _solvedWakeSpeed = 0.1f;
+	static constexpr float _blockedKeep = 0.8f;
 	static constexpr float _edge = 0.9999f;
+	// How many solved liquid particles one move may step ahead of itself.
+	static constexpr int   _aheadDepth = 64;
 	static constexpr float _infiniteStartWidth = 640.0f;
 	static constexpr float _infiniteStartHeight = 360.0f;
 	static constexpr int   _groundBins = 512;
@@ -303,6 +307,11 @@ class World : public Object {
 		float					 downX = 0.0f;
 		float					 downY = 0.0f;
 		std::vector<std::size_t> dead;
+		// The chunk being scanned and its context, for stepping a solved
+		// liquid particle ahead of the one moving into its cell.
+		Chunk					*chunk = nullptr;
+		const StepContext		*context = nullptr;
+		int						 depth = 0;
 	};
 	static ScanState *&scanState() noexcept;
 
@@ -319,6 +328,8 @@ class World : public Object {
 								 int dy);
 	Move				axisStep(std::size_t index, float &offset, float &velocity,
 								 float step, int dx, int dy, float restitution);
+	World			   &stepOne(std::size_t index, StepContext &local);
+	World			   &clearAhead(std::size_t index, int dx, int dy);
 
 	World			  &createFixedChunks();
 	World			  &spawnPreset();
@@ -462,7 +473,7 @@ class World : public Object {
 	Move	  tryMove(std::size_t index, int dx, int dy);
 	bool	  travel(std::size_t index, const StepContext &context,
 					 const Substance::Properties &properties, float accelerationX,
-					 float accelerationY);
+					 float accelerationY, Direction *blocked = nullptr);
 	World	 &remove(std::size_t index);
 	World	 &keepAwake(std::size_t index);
 	LocalGravity localGravity(Particle &particle, bool remember);

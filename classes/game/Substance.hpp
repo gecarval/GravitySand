@@ -148,6 +148,8 @@ class Liquid : public Substance {
 	static constexpr int _levelReach = 64;
 
 	bool flowSideways(World &world, std::size_t index, int down) const;
+	bool followVelocity(World &world, std::size_t index,
+						const StepContext &context) const;
 
   public:
 	explicit Liquid(const Properties &properties);

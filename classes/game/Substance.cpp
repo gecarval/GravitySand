@@ -203,8 +203,36 @@ bool Liquid::flowSideways(World &world, std::size_t index, int down) const {
 	return false;
 }
 
+// The nearest of the eight directions to (x, y).
+static int headingOf(float x, float y) {
+	const float turns = std::atan2(y, x) / (2.0f * 3.14159265f);
+	return static_cast<int>(std::lround(turns * 8.0f)) & 7;
+}
+
+// A liquid particle solved by the pressure pass moves by its velocity in
+// any direction. Only a move into a cell that is taken falls back to a
+// rule: the two cells 45 degrees off the way it was going.
+bool Liquid::followVelocity(World &world, std::size_t index,
+							const StepContext &context) const {
+	const Particle &before = world.particle(index);
+	const float		vx = before.velocityX;
+	const float		vy = before.velocityY;
+	Direction		blocked{0, 0};
+	if (!world.travel(index, context, _properties, 0.0f, 0.0f, &blocked))
+		return true;
+	if (blocked.x == 0 && blocked.y == 0) return true;
+	const int heading = headingOf(blocked.x != 0 ? vx : 0.0f,
+								  blocked.y != 0 ? vy : 0.0f);
+	slideDiagonally(world, index, context, heading);
+	return true;
+}
+
 void Liquid::step(World &world, std::size_t index,
 				  const StepContext &context) const {
+	if (context.integrated) {
+		followVelocity(world, index, context);
+		return;
+	}
 	if (!fallWithGravity(world, index, context)) return;
 	if (!context.hasDown) return;
 	const int down = fallDirection(context);

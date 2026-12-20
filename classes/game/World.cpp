@@ -336,6 +336,8 @@ World::Move World::axisStep(std::size_t index, float &offset, float &velocity,
 		offset = next;
 		return Move::Moved;
 	}
+	const bool solved = index < _pressured.size() && _pressured[index] != 0;
+	if (solved) clearAhead(index, dx, dy);
 	const Move move = tryMove(index, dx, dy);
 	if (move == Move::Removed) return move;
 	if (move == Move::Moved) {
@@ -343,20 +345,52 @@ World::Move World::axisStep(std::size_t index, float &offset, float &velocity,
 		return move;
 	}
 	offset = step > 0.0f ? _edge : 0.0f;
+	// Solved liquid behind solved liquid keeps the part of its velocity
+	// that the one ahead also has (the cell may empty later this tick) and
+	// loses the rest a little at a time: a flow round a bend waits a few
+	// ticks, while a swirl in a full box, which can't turn on a grid of
+	// one particle per cell, dies out.
+	if (solved) {
+		const Particle &self = _particles[index];
+		const Target	target = resolve(self.x + dx, self.y + dy);
+		if (target.cell == Cell::Occupied) {
+			const std::size_t other = static_cast<std::size_t>(
+				findChunk(target.x >> _shift, target.y >> _shift)
+					->cells[local(target.x, target.y)]);
+			if (other < _pressured.size() && _pressured[other] != 0) {
+				const Particle &moving = _particles[other];
+				const float leaving = dx != 0 ? moving.velocityX : moving.velocityY;
+				const float bound = step > 0.0f
+										? std::clamp(leaving, 0.0f, velocity)
+										: std::clamp(leaving, velocity, 0.0f);
+				velocity = bound + (velocity - bound) * _blockedKeep;
+				return move;
+			}
+			// Sleeping liquid in the way wakes, so it joins the solve.
+			Particle &ahead = _particles[other];
+			if (_sleepEnabled && ahead.still >= _sleepTicks &&
+				_materials.at(ahead.material).getKind() ==
+					Substance::Kind::Liquid) {
+				ahead.still = 0;
+				findChunk(target.x >> _shift, target.y >> _shift)->active = true;
+			}
+		}
+	}
 	velocity = -velocity * restitution;
 	return move;
 }
 
 bool World::travel(std::size_t index, const StepContext &context,
 				   const Substance::Properties &properties,
-				   float accelerationX, float accelerationY) {
+				   float accelerationX, float accelerationY, Direction *blocked) {
 	Particle &particle = _particles[index];
 	particle.velocityX += accelerationX * context.dt;
 	particle.velocityY += accelerationY * context.dt;
 	// Air resistance: quadratic drag over density, so the terminal speed
 	// grows with sqrt(density) and stone outfalls sand, sand outfalls snow.
 	// Gases float on their own rules. Applied implicitly, so it is stable.
-	if (context.airResistance > 0.0f &&
+	// Solved liquid moves by the pressure pass's velocity as it is.
+	if (context.airResistance > 0.0f && !context.integrated &&
 		properties.kind != Substance::Kind::Gas && properties.density > 0.0f) {
 		const float speed =
 			std::hypot(particle.velocityX, particle.velocityY);
@@ -370,6 +404,11 @@ bool World::travel(std::size_t index, const StepContext &context,
 		particle.velocityX *= keep;
 		particle.velocityY *= keep;
 	}
+	// Solved liquid stays awake by the speed the pressure pass gave it, not
+	// what is left after a wall stopped it (a pool's floor row would doze
+	// off and pin the pressure above it while the pool still settles).
+	const float solved2 = particle.velocityX * particle.velocityX +
+						  particle.velocityY * particle.velocityY;
 	float		dx = particle.velocityX * context.dt;
 	float		dy = particle.velocityY * context.dt;
 	const float length = std::max(std::abs(dx), std::abs(dy));
@@ -385,20 +424,29 @@ bool World::travel(std::size_t index, const StepContext &context,
 		std::max(1, static_cast<int>(std::ceil(std::min(length, limit))));
 	float stepX = dx / static_cast<float>(steps);
 	float stepY = dy / static_cast<float>(steps);
+	// Solved liquid loses the velocity into whatever blocks it.
+	const float bounce = context.integrated ? 0.0f : properties.restitution;
+	if (blocked != nullptr) *blocked = Direction{0, 0};
 	for (int i = 0; i < steps && (stepX != 0.0f || stepY != 0.0f); ++i) {
 		if (stepX != 0.0f) {
-			const Move move =
-				axisStep(index, particle.offsetX, particle.velocityX, stepX,
-						 stepX > 0.0f ? 1 : -1, 0, properties.restitution);
+			const int  sign = stepX > 0.0f ? 1 : -1;
+			const Move move = axisStep(index, particle.offsetX,
+									   particle.velocityX, stepX, sign, 0, bounce);
 			if (move == Move::Removed) return false;
-			if (move == Move::Blocked) stepX = 0.0f;
+			if (move == Move::Blocked) {
+				stepX = 0.0f;
+				if (blocked != nullptr) blocked->x = sign;
+			}
 		}
 		if (stepY != 0.0f) {
-			const Move move =
-				axisStep(index, particle.offsetY, particle.velocityY, stepY, 0,
-						 stepY > 0.0f ? 1 : -1, properties.restitution);
+			const int  sign = stepY > 0.0f ? 1 : -1;
+			const Move move = axisStep(index, particle.offsetY,
+									   particle.velocityY, stepY, 0, sign, bounce);
 			if (move == Move::Removed) return false;
-			if (move == Move::Blocked) stepY = 0.0f;
+			if (move == Move::Blocked) {
+				stepY = 0.0f;
+				if (blocked != nullptr) blocked->y = sign;
+			}
 		}
 	}
 	// A tiny speed is noise for a particle that touches something, but a
@@ -416,11 +464,17 @@ bool World::travel(std::size_t index, const StepContext &context,
 	// speed from forces that never quite balance on the grid; below
 	// _forceWakeSpeed it may still fall asleep (changing cell, or a
 	// neighbour moving, wakes it as usual).
+	// Solved liquid has no such noise, and a slow flow (a U-tube nearly
+	// level) must not stall, so its threshold is lower.
 	const bool forced = context.forceX != 0.0f || context.forceY != 0.0f;
-	if ((particle.velocityX != 0.0f || particle.velocityY != 0.0f) &&
-		(!forced || particle.velocityX * particle.velocityX +
-							particle.velocityY * particle.velocityY >=
-						_forceWakeSpeed * _forceWakeSpeed)) {
+	const bool moving =
+		context.integrated
+			? solved2 >= _solvedWakeSpeed * _solvedWakeSpeed
+			: (particle.velocityX != 0.0f || particle.velocityY != 0.0f) &&
+				  (!forced || particle.velocityX * particle.velocityX +
+									  particle.velocityY * particle.velocityY >=
+								  _forceWakeSpeed * _forceWakeSpeed);
+	if (moving) {
 		findChunk(particle.x >> _shift, particle.y >> _shift)->active = true;
 		particle.still = 0;
 	}
@@ -868,6 +922,8 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 	const Direction down =
 		scanHasDown ? directionAt(scanDown) : Direction{0, 1};
 	StepContext local = context;
+	scanState()->chunk = &chunk;
+	scanState()->context = &context;
 	const bool rows = std::abs(down.y) >= std::abs(down.x);
 	const int  majorSign = rows ? down.y : down.x;
 	const bool majorFromEnd = majorSign > 0;
@@ -887,31 +943,70 @@ World &World::scan(Chunk &chunk, const StepContext &context) {
 			if ((particle.state & Particle::parityBit) == _parity) continue;
 			particle.state = static_cast<std::uint8_t>(
 				(particle.state & ~Particle::parityBit) | _parity);
-			if (_sleepEnabled && particle.still >= _sleepTicks) continue;
-			if (particle.still < 255) ++particle.still;
-			++scanState()->stepped;
-			applyGravity(local, particle);
-			if (!_forces.empty())
-				applyForce(local, static_cast<std::size_t>(index), particle);
-			if (particle.body == 0) {
-				_materials.at(particle.material)
-					.step(*this, static_cast<std::size_t>(index), local);
-				continue;
-			}
-			// Whatever a body's grain gains or loses here (its own body's
-			// gravity, landing, crumbling, friction) is the body's in
-			// return, so its momentum stays when grains fuse into it.
-			ScanState		 &state = *scanState();
-			const float		  inX = particle.velocityX;
-			const float		  inY = particle.velocityY;
-			const std::size_t dead = state.dead.size();
-			_materials.at(particle.material)
-				.step(*this, static_cast<std::size_t>(index), local);
-			if (state.dead.size() != dead) continue;
-			loseMomentum(particle, inX - particle.velocityX,
-						 inY - particle.velocityY);
+			stepOne(static_cast<std::size_t>(index), local);
 		}
 	}
+	return *this;
+}
+
+World &World::stepOne(std::size_t index, StepContext &local) {
+	Particle &particle = _particles[index];
+	if (_sleepEnabled && particle.still >= _sleepTicks) return *this;
+	if (particle.still < 255) ++particle.still;
+	ScanState &state = *scanState();
+	++state.stepped;
+	applyGravity(local, particle);
+	if (!_forces.empty()) applyForce(local, index, particle);
+	if (particle.body == 0) {
+		_materials.at(particle.material).step(*this, index, local);
+		return *this;
+	}
+	// Whatever a body's grain gains or loses here (its own body's
+	// gravity, landing, crumbling, friction) is the body's in
+	// return, so its momentum stays when grains fuse into it.
+	const float		  inX = particle.velocityX;
+	const float		  inY = particle.velocityY;
+	const std::size_t dead = state.dead.size();
+	_materials.at(particle.material).step(*this, index, local);
+	if (state.dead.size() != dead) return *this;
+	loseMomentum(particle, inX - particle.velocityX, inY - particle.velocityY);
+	return *this;
+}
+
+// A solved liquid particle moving into a cell held by another solved one
+// that hasn't stepped yet steps that one first, so a body of liquid moves
+// as one whatever the scan order (a column rising from the bottom up).
+// Only cells of the chunk being scanned, so writes stay within its reach.
+World &World::clearAhead(std::size_t index, int dx, int dy) {
+	ScanState *state = scanState();
+	if (state == nullptr || state->chunk == nullptr ||
+		state->depth >= _aheadDepth)
+		return *this;
+	const Particle	  &mover = _particles[index];
+	const std::int32_t x = mover.x + dx;
+	const std::int32_t y = mover.y + dy;
+	if ((x >> _shift) != state->chunk->chunkX ||
+		(y >> _shift) != state->chunk->chunkY)
+		return *this;
+	const std::int32_t other = state->chunk->cells[local(x, y)];
+	if (other < 0) return *this;
+	const std::size_t ahead = static_cast<std::size_t>(other);
+	Particle		 &next = _particles[ahead];
+	if (ahead >= _pressured.size() || _pressured[ahead] == 0 ||
+		(next.state & Particle::parityBit) == _parity)
+		return *this;
+	next.state = static_cast<std::uint8_t>(
+		(next.state & ~Particle::parityBit) | _parity);
+	const bool	hasDown = state->hasDown;
+	const float downX = state->downX;
+	const float downY = state->downY;
+	StepContext local = *state->context;
+	++state->depth;
+	stepOne(ahead, local);
+	--state->depth;
+	state->hasDown = hasDown;
+	state->downX = downX;
+	state->downY = downY;
 	return *this;
 }
 
@@ -977,6 +1072,9 @@ World &World::eraseDead(std::vector<std::size_t> &dead) {
 			const Particle &moved = _particles[index];
 			findChunk(moved.x >> _shift, moved.y >> _shift)
 				->cells[local(moved.x, moved.y)] = static_cast<std::int32_t>(index);
+			// Later passes of this tick still read these by index.
+			if (last < _pressured.size()) _pressured[index] = _pressured[last];
+			if (last < _forces.size()) _forces[index] = _forces[last];
 		}
 		_particles.pop_back();
 	}

@@ -754,9 +754,144 @@ static void m11Multigrid() {
 	  CHECK(woke && stayed, "a touched chunk's liquid stayed resting, or the others woke");
 	}
 }
+// M11: liquids follow the solved velocity (Forces model).
+static size_t largestCluster(World &w, size_t material, int width, int height) {
+	std::vector<char> seen(size_t(width) * height, 0); size_t best = 0;
+	for (int y0 = 0; y0 < height; ++y0) for (int x0 = 0; x0 < width; ++x0) {
+		const Particle *p = w.particleAt(x0, y0);
+		if (!p || p->material != material || seen[size_t(y0) * width + x0]) continue;
+		std::vector<std::pair<int, int>> todo{{x0, y0}}; seen[size_t(y0) * width + x0] = 1; size_t n = 0;
+		while (!todo.empty()) { auto [x, y] = todo.back(); todo.pop_back(); ++n;
+			for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) { const int nx = x + dx, ny = y + dy;
+				if (nx < 0 || ny < 0 || nx >= width || ny >= height || seen[size_t(ny) * width + nx]) continue;
+				const Particle *q = w.particleAt(nx, ny); if (!q || q->material != material) continue;
+				seen[size_t(ny) * width + nx] = 1; todo.push_back({nx, ny}); } }
+		best = std::max(best, n);
+	}
+	return best;
+}
+static void m11Dynamics() {
+	MaterialRegistry m;
+	const size_t water = m.find("Water"), stone = m.find("Stone"), oil = m.find("Oil"), lava = m.find("Lava");
+	const auto setup = [](Settings &t, int width, int height) { t.world.preset = 0; t.world.width = width; t.world.height = height; t.fluids.model = 1; t.atmosphere.enabled = false; t.thermal.enabled = false; t.thermal.reactions = false; t.time.threads = 1; };
+	const auto level = [&](World &w, int x0, int x1, int y0, int y1) { return countOf(w, water) ? (double)[&] { size_t n = 0; for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) { const Particle *p = w.particleAt(x, y); n += p && p->material == water; } return n; }() / (x1 - x0 + 1) : 0.0; };
+	{ // U-tube, and two vessels joined by a one-cell hole, level within a row
+	  for (int neck = 0; neck < 2; ++neck) {
+		  Settings t; setup(t, 64, 72); World w(t.world, m);
+		  // Arms x 8..15 and 40..47 for y 16..63; joined below (y 64..67) by a
+		  // channel, or by a single cell in the wall between two vessels.
+		  for (int y = 8; y < 72; ++y) for (int x = 0; x < 64; ++x) {
+			  const bool arms = y >= 16 && y <= 63 && ((x >= 8 && x <= 15) || (x >= 40 && x <= 47));
+			  const bool channel = y >= 64 && y <= 67 && x >= 8 && x <= 47 && (!neck || y == 66 || x < 24 || x > 31);
+			  if (!arms && !channel) w.spawn(stone, x, y, false); }
+		  for (int y = 24; y <= 67; ++y) for (int x = 8; x <= 47; ++x) if (!w.particleAt(x, y) && (x <= 15 || y >= 64)) w.spawn(water, x, y, false);
+		  const size_t n = countOf(w, water);
+		  run(w, t, neck ? 1500 : 900, neck ? "vessels" : "u-tube");
+		  const double left = level(w, 8, 15, 16, 63), right = level(w, 40, 47, 16, 63);
+		  printf("%s: water %zu/%zu, left %.1f right %.1f rows after %d s\n", neck ? "vessels through a one-cell neck" : "u-tube", countOf(w, water), n, left, right, neck ? 25 : 15);
+		  CHECK(countOf(w, water) == n, "water lost");
+		  // Known limit: through the one-cell hole the flow stalls about
+		  // 3-4 rows short (also with a converged solve and no sleep).
+		  CHECK(std::fabs(left - right) <= (neck ? 5.0 : 1.0), "%s doesn't level: %.1f vs %.1f", neck ? "vessels" : "u-tube", left, right);
+	  }
+	}
+	{ // a one-wide column spreads into a pool
+	  Settings t; setup(t, 96, 64); World w(t.world, m);
+	  for (int y = 4; y < 64; ++y) w.spawn(water, 48, y, false);
+	  run(w, t, 300, "column");
+	  int width = 0; for (int x = 0; x < 96; ++x) width += w.particleAt(x, 63) != nullptr;
+	  printf("column: 60 cells high -> top row %d, %d cells wide on the floor\n", highest(w, water), width);
+	  CHECK(highest(w, water) >= 61 && width >= 20, "column didn't spread (top %d, width %d)", highest(w, water), width);
+	}
+	{ // oil poured into water ends up as a separate layer on top
+	  Settings t; setup(t, 48, 64); World w(t.world, m);
+	  for (int y = 44; y < 64; ++y) for (int x = 0; x < 48; ++x) w.spawn(water, x, y, false);
+	  for (int tick = 0; tick < 1200; ++tick) {
+		  if (tick < 240) for (int x = 20; x < 28; ++x) w.spawn(oil, x, 4, false);
+		  w.step(1.f / 60, t);
+	  }
+	  CHECK(consistent(w, "oil poured"), "oil poured inconsistent");
+	  int bad = 0, columns = 0, mixed = 0;
+	  for (int x = 0; x < 48; ++x) {
+		  int lowOil = -1, highWater = 1 << 30;
+		  for (int y = 0; y < 64; ++y) { const Particle *p = w.particleAt(x, y); if (!p) continue;
+			  if (p->material == oil) lowOil = std::max(lowOil, y); else if (p->material == water) highWater = std::min(highWater, y); }
+		  if (lowOil >= 0 && highWater < (1 << 30)) { ++columns; bad += lowOil > highWater; mixed += std::max(0, lowOil - highWater + 1); }
+	  }
+	  printf("oil poured: oil %zu water %zu, oil top %d bottom %d, water top %d, %d of %d columns with oil below water (%d cells)\n", countOf(w, oil), countOf(w, water), highest(w, oil), lowest(w, oil), highest(w, water), bad, columns, mixed);
+	  CHECK(countOf(w, water) == 960 && countOf(w, oil) > 0, "oil/water lost");
+	  CHECK(columns > 24 && bad <= 2, "oil not a layer on top (%d of %d columns)", bad, columns);
+	}
+	{ // dam break: the front's speed in the first 0.5 s against sqrt(2 g h)
+	  const int h = 16; Settings t; setup(t, 200, h + 8); World w(t.world, m);
+	  for (int y = 8; y < h + 8; ++y) for (int x = 0; x < 32; ++x) w.spawn(water, x, y, false);
+	  const auto front = [&] { int f = -1; for (int x = 0; x < 200; ++x) if (w.particleAt(x, h + 7)) f = x; return f; };
+	  run(w, t, 15, "dam"); const int quarter = front(); run(w, t, 15, "dam"); const int half = front();
+	  const float speed = (half - quarter) / 0.25f, ideal = std::sqrt(2 * t.gravity.uniformStrength * h);
+	  printf("dam break: front %d at 0.25 s, %d at 0.5 s: %.1f cells/s (sqrt(2gh) %.1f)\n", quarter, half, speed, ideal);
+	  CHECK(std::fabs(speed - ideal) < 0.4f * ideal, "dam front %.1f cells/s, sqrt(2gh) %.1f", speed, ideal);
+	}
+	{ // a drop in mid-air lands as one mass
+	  Settings t; setup(t, 64, 64); World w(t.world, m);
+	  for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) if (std::hypot(x + .5 - 32, y + .5 - 16) < 8) w.spawn(water, x, y, false);
+	  const size_t n = countOf(w, water); int ticks = 0;
+	  while (lowest(w, water) < 63 && ticks < 120) { w.step(1.f / 60, t); ++ticks; }
+	  run(w, t, 10, "drop");
+	  const size_t big = largestCluster(w, water, 64, 64);
+	  printf("drop: landed after %d ticks, largest piece %zu of %zu 10 ticks later\n", ticks, big, n);
+	  CHECK(lowest(w, water) == 63 && big * 5 > n * 4, "drop scattered (%zu of %zu)", big, n);
+	}
+	{ // lava spreads slower than water
+	  int width[2];
+	  for (int k = 0; k < 2; ++k) {
+		  Settings t; setup(t, 128, 48); World w(t.world, m);
+		  for (int y = 16; y < 48; ++y) for (int x = 56; x < 72; ++x) w.spawn(k ? lava : water, x, y, false);
+		  run(w, t, 60, k ? "lava" : "water spread");
+		  width[k] = 0; for (int x = 0; x < 128; ++x) width[k] += w.particleAt(x, 47) != nullptr;
+	  }
+	  printf("spread after 1 s: water %d cells wide, lava %d\n", width[0], width[1]);
+	  CHECK(width[1] < width[0], "lava spreads as fast as water (%d vs %d)", width[1], width[0]);
+	}
+	{ // a pool at rest stays at rest: nothing moves and it falls asleep
+	  // (centred particles and the depth pressure already solved, so the
+	  // scan alone is tested, not how fast the solve converges)
+	  Settings t; setup(t, 64, 48); World w(t.world, m);
+	  for (int y = 24; y < 48; ++y) for (int x = 0; x < 64; ++x) put(w, water, x, y, .5f, .5f);
+	  for (int i = 0; i < 300; ++i) { for (size_t k = 0; k < w.getParticleCount(); ++k) w.particle(k).velocityX = w.particle(k).velocityY = 0; w.solvePressureOnly(1.f / 60, t); }
+	  for (size_t k = 0; k < w.getParticleCount(); ++k) w.particle(k).velocityX = w.particle(k).velocityY = 0;
+	  const unsigned long long before = hash(w);
+	  run(w, t, 120, "still pool");
+	  printf("still pool: unchanged=%d, stepped %zu of %zu after 2 s, awake chunks %zu\n", hash(w) == before, w.getSteppedCount(), w.getParticleCount(), w.getAwakeChunkCount());
+	  CHECK(hash(w) == before && w.getSteppedCount() == 0, "still pool moves (%zu stepped)", w.getSteppedCount());
+	}
+	{ // walls past the edge of a world that isn't a whole number of chunks push
+	  MaterialRegistry r; Settings t; setup(t, 100, 40); World w(t.world, r);
+	  const size_t i = put(w, water, 99, 20, .9f, .5f), j = put(w, water, 50, 39, .5f, .9f);
+	  w.step(1.f / 60, t); const std::vector<World::Force> &f = w.getForces();
+	  const float push = -r.at(water).getProperties().repulsion * .4f;
+	  printf("edge walls in a 100 x 40 world: %.1f / %.1f (expect %.1f)\n", f[i].x, f[j].y, push);
+	  CHECK(std::fabs(f[i].x - push) < 1e-2f && std::fabs(f[j].y - push) < 1e-2f, "edge wall push %f %f", f[i].x, f[j].y);
+	}
+	{ // water cycle under forces: the water total stays constant
+	  ReactionTable table(m); const size_t vapour = m.find("Water vapour");
+	  Settings t; t.world.width = 96; t.world.height = 128; t.world.preset = 0; t.fluids.model = 1;
+	  World w(t.world, m, &table);
+	  for (int y = 122; y < 128; ++y) for (int x = 0; x < 96; ++x) w.spawn(stone, x, y, false);
+	  for (int y = 116; y < 122; ++y) for (int x = 0; x < 96; ++x) w.spawn(water, x, y, false);
+	  const size_t total = w.countWater(); size_t drift = 0, maxVapour = 0;
+	  for (int tick = 0; tick < 1800; ++tick) {
+		  if (tick < 600) for (int y = 108; y < 122; ++y) for (int x = 0; x < 96; ++x) w.addHeat(x, y, 4);
+		  w.step(1.f / 60, t); drift += w.countWater() != total; maxVapour = std::max(maxVapour, countOf(w, vapour));
+	  }
+	  CHECK(consistent(w, "forces cycle"), "forces cycle inconsistent");
+	  printf("forces cycle: total %zu -> %zu, ticks with a different total %zu, max vapour %zu, water at end %zu\n", total, w.countWater(), drift, maxVapour, countOf(w, water));
+	  CHECK(drift == 0 && maxVapour > 0, "water total changed under forces");
+	}
+}
 
 int main() {
 	m10();
+	m11Dynamics();
 	m11Viscosity();
 	m11Pressure();
 	m11Multigrid();
