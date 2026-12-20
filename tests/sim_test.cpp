@@ -1,6 +1,7 @@
 #include "World.hpp"
 #include "json.hpp"
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <cmath>
 static int fails = 0;
@@ -357,6 +358,20 @@ static void m8(const MaterialRegistry &m) {
 	  for (int k = 0; k < 900; ++k) { w.step(1.f / 60, t); lo = std::min(lo, apart()); hi = std::max(hi, apart()); }
 	  printf("binary: %zu bodies, distance %.1f, stayed %.1f..%.1f\n", w.getBodies().size(), d0, lo, hi);
 	  CHECK(w.getBodies().size() >= 2 && d0 > 50 && lo > 0.95 * d0 && hi < 1.05 * d0, "binary preset not on an orbit"); }
+	{ // world files keep body velocities (format v2: grains saved with absolute velocities)
+	  World w(s.world, m); disk(w, sand, 120, 100, 14); disk(w, sand, 280, 100, 14);
+	  for (int t = 0; t < 300; ++t) w.step(1.f / 60, s);
+	  const auto speeds = [](const World &x) { std::vector<double> v; for (const World::Body &b : x.getBodies()) v.push_back(b.velocityX); std::sort(v.begin(), v.end()); return v; };
+	  const std::vector<double> before = speeds(w);
+	  const std::string file = "m8_bodies_test.gsnd"; std::string error;
+	  CHECK(w.save(file, "{}", error), "save: %s", error.c_str());
+	  World::SavedWorld saved; CHECK(World::readFile(file, saved, error), "read: %s", error.c_str()); std::filesystem::remove(file);
+	  World b(s.world, m); b.restore(saved); b.step(1.f / 60, s); w.step(1.f / 60, s);
+	  const std::vector<double> after = speeds(b), kept = speeds(w);
+	  printf("bodies saved and loaded: %zu bodies, vx %.3f / %.3f -> %.3f / %.3f (kept world %.3f / %.3f)\n", after.size(), before.size() > 1 ? before[0] : 0, before.size() > 1 ? before[1] : 0, after.size() > 1 ? after[0] : 0, after.size() > 1 ? after[1] : 0, kept.size() > 1 ? kept[0] : 0, kept.size() > 1 ? kept[1] : 0);
+	  bool close = after.size() == kept.size() && after.size() == 2;
+	  for (std::size_t i = 0; close && i < after.size(); ++i) close = std::fabs(after[i] - kept[i]) <= 0.02 * std::fabs(kept[i]) + 1e-3;
+	  CHECK(close && std::fabs(before[0]) > 0.1, "body velocities not kept across save/load"); }
 	{ // body motion off: the old behaviour (distant lumps stay apart)
 	  Settings t; t.world = s.world; t.gravity = s.gravity; t.gravity.bodyMotion = false; World w(t.world, m); disk(w, sand, 120, 100, 14); const size_t half = w.getParticleCount(); disk(w, sand, 280, 100, 14);
 	  const Group a0 = centreOf(w, 0, half); run(w, t, 300, "bodies off"); const Group a = centreOf(w, 0, half);
@@ -417,6 +432,14 @@ static void m6(const MaterialRegistry &m) {
 	  std::string flipped = bytes; flipped[bytes.size() / 2] ^= 0x40;
 	  CHECK(refused(flipped, "flipped byte") && refused(bytes.substr(0, bytes.size() - 100), "truncated") && refused("hello world", "not a world"), "damaged file accepted");
 	  CHECK(!World::readFile("no/such/file.gsnd", saved, error), "missing file accepted");
+	  { // a file of another format version is refused with a reason
+		  std::string old = bytes; const std::uint32_t one = 1; std::memcpy(&old[8], &one, 4);
+		  std::uint64_t h = 1469598103934665603ull; for (std::size_t i = 0; i + 8 < old.size(); ++i) { h ^= static_cast<unsigned char>(old[i]); h *= 1099511628211ull; }
+		  std::memcpy(&old[old.size() - 8], &h, 8);
+		  { std::ofstream out(file, std::ios::binary); out << old; }
+		  World::SavedWorld x; std::string why; const bool ok = World::readFile(file, x, why);
+		  printf("  version 1 file: %s\n", ok ? "accepted!" : why.c_str());
+		  CHECK(!ok && why.find("another version") != std::string::npos, "old version not refused with a reason (%s)", why.c_str()); }
 	  std::filesystem::remove(file); }
 	{ // undo puts the touched chunks back as they were
 	  World w(s.world, m, &table); Settings t; t.world = s.world;

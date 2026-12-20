@@ -1,14 +1,16 @@
 // World files, brush-stroke undo and particle tracking (M6). Part of World,
 // kept in its own file.
 //
-// File layout (little-endian, version 1):
+// File layout (little-endian, version 2):
 //   "GSNDWRLD" u32 version
 //   u32 n, settings JSON (physics sections only)
 //   u32 n, then n x (u16 length, material name)
 //   u64 tick, u8 parity, 4 x u64 random state
 //   u32 n, then n x (f64 x, f64 y, f32 mass)          attractors
 //   u32 n, then n x (5 x i32: x, y, awake, empty, heat) chunks
-//   u64 n, then n x Particle (40 bytes, as in memory)
+//   u64 n, then n x Particle (40 bytes, as in memory; version 2: a body's
+//          grains are written loose with absolute velocities, so the first
+//          labelling after a load gives each body its momentum back)
 //   u64 FNV-1a of everything before it
 #include "World.hpp"
 
@@ -24,7 +26,7 @@
 namespace {
 
 constexpr char			magic[8] = {'G', 'S', 'N', 'D', 'W', 'R', 'L', 'D'};
-constexpr std::uint32_t version = 1;
+constexpr std::uint32_t version = 2;
 constexpr std::uint64_t maxParticlesInFile = 64ull * 1024 * 1024;
 
 class Writer {
@@ -127,8 +129,18 @@ bool World::save(const std::string &path, const std::string &settingsText,
 								   static_cast<std::int32_t>(chunk->emptyTicks),
 								   static_cast<std::int32_t>(chunk->heat)})
 			out.put(value);
-	out.put(static_cast<std::uint64_t>(_particles.size()));
-	out.raw(_particles.data(), _particles.size() * sizeof(Particle));
+	// A body's grains move relative to it: write them loose, with the
+	// body's velocity added, so bodies come back moving (version 2).
+	std::vector<Particle> written = _particles;
+	for (Particle &particle : written) {
+		if (const Body *body = bodyOf(particle)) {
+			particle.velocityX += body->velocityX;
+			particle.velocityY += body->velocityY;
+		}
+		particle.body = 0;
+	}
+	out.put(static_cast<std::uint64_t>(written.size()));
+	out.raw(written.data(), written.size() * sizeof(Particle));
 	out.put(fnv(out.bytes().data(), out.bytes().size()));
 
 	const std::filesystem::path target(path);
@@ -240,6 +252,12 @@ bool World::insertRaw(const Particle &particle) {
 World::RestoreResult World::restore(const SavedWorld &saved) {
 	PROFILE_ZONE("World::restore");
 	RestoreResult result;
+	// Bodies are found again from the loaded particles (their velocities
+	// are absolute in the file).
+	_bodies.clear();
+	_members.clear();
+	_bodyLoss.clear();
+	_bodiesLabelled = false;
 	std::vector<std::size_t> remap(saved.materials.size(), MaterialRegistry::npos);
 	for (std::size_t i = 0; i < saved.materials.size(); ++i) {
 		remap[i] = _materials.find(saved.materials[i]);
