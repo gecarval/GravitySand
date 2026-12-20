@@ -3,6 +3,8 @@
 // (headless EGL, no window). `make bench`. Prints a Markdown table.
 #include "GpuGravity.hpp"
 #include "GpuHeat.hpp"
+#include "GpuFluids.hpp"
+#include <memory>
 #include "HeadlessGL.hpp"
 #include "World.hpp"
 
@@ -130,7 +132,8 @@ static double heatOnly(std::size_t target, Settings::Compute mode, GpuHeat *gpu,
 
 // Force pass only (M10): a packed square of water with the Forces model,
 // every chunk kept awake, nothing moving (no gravity), heat off.
-static double forcesOnly(std::size_t target, int threads) {
+static double forcesOnly(std::size_t target, int threads,
+						 FluidEvaluator *gpu = nullptr) {
 	MaterialRegistry m;
 	Settings		 s;
 	const int		 side = static_cast<int>(std::sqrt(static_cast<double>(target)));
@@ -143,7 +146,9 @@ static double forcesOnly(std::size_t target, int threads) {
 	s.thermal.reactions = false;
 	s.fluids.model = 1;
 	s.time.threads = static_cast<float>(threads);
+	s.compute.fluids = gpu != nullptr ? 2 : 1;
 	World w(s.world, m);
+	w.setFluidEvaluator(gpu);
 	const std::size_t water = m.find("Water");
 	Substance::Properties &p = m.edit(water).editProperties();
 	p.repulsion = 100.0f;
@@ -216,18 +221,25 @@ static void pressureRows() {
 }
 
 // `./bench pressure` runs only the pressure rows.
-static void forceRows() {
-	std::printf("\n| Water particles (forces only) | Force pass, 1 thread (ms) | Force pass, %d threads (ms) |\n", omp_get_max_threads());
-	std::printf("|---:|---:|---:|\n");
+static void forceRows(FluidEvaluator *gpu) {
+	std::printf("\n| Water particles (forces only) | Force pass, 1 thread (ms) | Force pass, %d threads (ms) | GPU, packing and readback included (ms) |\n", omp_get_max_threads());
+	std::printf("|---:|---:|---:|---:|\n");
 	for (std::size_t n : {10000u, 100000u, 1000000u}) {
-		std::printf("| %zu | %.2f | %.2f |\n", n, forcesOnly(n, 1), forcesOnly(n, 0));
+		const double one = forcesOnly(n, 1), all = forcesOnly(n, 0);
+		if (gpu != nullptr)
+			std::printf("| %zu | %.2f | %.2f | %.2f |\n", n, one, all, forcesOnly(n, 0, gpu));
+		else
+			std::printf("| %zu | %.2f | %.2f | n/a |\n", n, one, all);
 		std::fflush(stdout);
 	}
 }
 
 int main(int argc, char **argv) {
 	if (argc > 1 && std::string(argv[1]) == "forces") {
-		forceRows();
+		HeadlessGL context;
+		std::unique_ptr<GpuFluids> fluids;
+		if (context.ready()) fluids = std::make_unique<GpuFluids>();
+		forceRows(fluids && fluids->isReady() ? fluids.get() : nullptr);
 		return 0;
 	}
 	if (argc > 1 && std::string(argv[1]) == "pressure") {
@@ -279,7 +291,11 @@ int main(int argc, char **argv) {
 		std::printf("| %zu | %.2f | %.2f | %s |\n", n, one, all, gpuText);
 		std::fflush(stdout);
 	}
-	forceRows();
+	{
+		std::unique_ptr<GpuFluids> fluids;
+		if (context.ready()) fluids = std::make_unique<GpuFluids>();
+		forceRows(fluids && fluids->isReady() ? fluids.get() : nullptr);
+	}
 	pressureRows();
 	return 0;
 }

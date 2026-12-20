@@ -2,6 +2,7 @@
 // walk, the SSBO limit fallback, and a world stepped with the GPU field.
 // `make gputest`. Exits 0 with a note when there is no GPU compute.
 #include "GpuGravity.hpp"
+#include "GpuFluids.hpp"
 #include "GpuHeat.hpp"
 #include "GpuTree.hpp"
 #include "HeadlessGL.hpp"
@@ -185,6 +186,44 @@ int main() {
 			std::printf("heat gpu vs cpu (%s): %zu particles, worst per-tick diff %.5f C, %.2f ms\n",
 						name[variant], w.getComputeStatus().heatParticles, worst, heat.getLastMs());
 			CHECK(onGpu && worst < (variant == 2 ? 1.0f : 0.01f), "GPU heat disagrees (%s)", name[variant]);
+		}
+	}
+	{ // fluid forces on the GPU match the CPU pass (M13; compare keeps the CPU result)
+		GpuFluids fluids;
+		CHECK(fluids.isReady(), "fluid force shader: %s", fluids.getError().c_str());
+		MaterialRegistry m;
+		const std::size_t stone = m.find("Stone"), water = m.find("Water"), oil = m.find("Oil"),
+						  vapour = m.find("Water vapour"), sand = m.find("Sand");
+		for (int variant = 0; variant < 3; ++variant) {
+			Settings s;
+			s.world.preset = 0;
+			s.world.width = variant == 1 ? 200 : 256; s.world.height = 192;
+			if (variant == 1) { s.world.edgeLeft = 2; s.world.edgeRight = 2; s.world.edgeTop = 1; }
+			s.fluids.model = 1; s.thermal.enabled = false; s.thermal.reactions = false;
+			s.compute.fluids = 2; s.compute.compareFluids = true;
+			World w(s.world, m);
+			w.setFluidEvaluator(&fluids);
+			for (int y = 40; y < 192; ++y)
+				for (int x = 0; x < (int)s.world.width; ++x) {
+					if ((x / 9 + y / 6) % 5 == 0) continue; // gaps
+					std::size_t mat = y > 170 ? stone : (y > 120 ? water : (y > 90 ? (variant == 2 ? oil : water) : vapour));
+					if (variant == 2 && (x * 7 + y * 3) % 23 == 0) mat = sand;
+					w.spawn(mat, x, y, false);
+				}
+			float worst = 0, share = 0;
+			bool  onGpu = false;
+			for (int t = 0; t < 120; ++t) {
+				w.step(1.f / 60, s);
+				worst = std::max(worst, w.getComputeStatus().fluidsCompare);
+				share = std::max(share, w.getComputeStatus().fluidsMismatch);
+				onGpu = onGpu || w.getComputeStatus().fluidsGpu;
+			}
+			const char *name[] = {"walls", "wrap, partial chunks", "oil, sand, gas"};
+			std::printf("fluid forces gpu vs cpu (%s): %zu particles, worst diff %.6f of RMS, worst share differing %.6f, %.2f ms\n",
+						name[variant], w.getComputeStatus().fluidsParticles, worst, share, fluids.getLastMs());
+			// A neighbour within rounding of one cell may take the other side
+			// of the force law's step on the GPU: isolated outliers are fine.
+			CHECK(onGpu && share < 1e-3f, "GPU fluid forces disagree (%s): %f of particles", name[variant], share);
 		}
 	}
 	{ // the tree built on the GPU (LBVH) against the direct sum

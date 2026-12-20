@@ -11,11 +11,18 @@
 #include "Profiler.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <string>
 #include <omp.h>
 
 const std::vector<World::Force> &World::getForces() const noexcept {
 	return _forces;
+}
+
+World &World::setFluidEvaluator(FluidEvaluator *evaluator) noexcept {
+	_fluidEvaluator = evaluator;
+	return *this;
 }
 
 namespace {
@@ -112,6 +119,146 @@ World &World::computeForces(const StepContext &context,
 	std::vector<Chunk *> chunks = sortedChunks();
 	std::erase_if(chunks, [](const Chunk *chunk) { return chunk->awake <= 0; });
 	const long jobs = static_cast<long>(chunks.size());
+	const auto start = std::chrono::steady_clock::now();
+
+	// GPU (M13): Auto above a particle count, or when chosen; compare mode
+	// runs both and keeps the CPU result.
+	std::size_t awakeFluid = 0;
+	for (const Chunk *chunk : chunks)
+		for (const std::int32_t cell : chunk->cells)
+			if (cell >= 0) {
+				const Particle &p = _particles[static_cast<std::size_t>(cell)];
+				awakeFluid += t.fluid[p.material] && !(sleep && p.still >= sleepTicks);
+			}
+	_compute.fluidsParticles = awakeFluid;
+	_compute.fluidsGpu = false;
+	_compute.fluidsCompare = 0.0f;
+	_compute.fluidsReason = "CPU";
+	bool wantGpu = false;
+	switch (_computeModes.getFluids()) {
+	case Settings::Compute::Cpu:
+		_compute.fluidsReason = "CPU (chosen)";
+		break;
+	case Settings::Compute::Gpu:
+		wantGpu = true;
+		break;
+	case Settings::Compute::Auto:
+		wantGpu = _fluidEvaluator != nullptr && awakeFluid >= _gpuMinFluid;
+		if (!wantGpu)
+			_compute.fluidsReason =
+				_fluidEvaluator == nullptr
+					? "CPU (auto: no GPU compute)"
+					: "CPU (auto: under " + std::to_string(_gpuMinFluid) +
+						  " particles)";
+		break;
+	}
+	if (wantGpu && _fluidEvaluator == nullptr)
+		_compute.fluidsReason = "CPU (GPU unavailable)";
+	std::vector<Force> gpuForces;
+	bool			   gpuDone = false;
+	if ((wantGpu || _computeModes.compareFluids) && _fluidEvaluator != nullptr &&
+		awakeFluid > 0) {
+		FluidEvaluator::ForceJob job;
+		job.size = _size;
+		job.chunks = static_cast<int>(jobs);
+		job.reach = reach;
+		job.invDt = invDt;
+		job.materials = static_cast<std::uint32_t>(n);
+		for (std::size_t a = 0; a < n; ++a) {
+			job.materialTable.push_back(t.fluid[a] ? 1.0f : 0.0f);
+			job.materialTable.push_back(t.liquid[a] ? 1.0f : 0.0f);
+			job.materialTable.push_back(t.mass[a]);
+			job.materialTable.push_back(t.repulsion[a]);
+		}
+		for (std::size_t k = 0; k < n * n; ++k) {
+			job.pairTable.push_back(t.cohesion[k]);
+			job.pairTable.push_back(t.range[k]);
+			job.pairTable.push_back(t.apart[k]);
+			job.pairTable.push_back(t.viscosity[k]);
+		}
+		std::vector<std::int32_t> compact(_particles.size(), -1);
+		std::vector<std::int32_t> original;
+		const auto				  slot = [&](std::int32_t index) {
+			 std::int32_t &c = compact[static_cast<std::size_t>(index)];
+			 if (c < 0) {
+				 c = static_cast<std::int32_t>(original.size());
+				 original.push_back(index);
+				 const Particle &p = _particles[static_cast<std::size_t>(index)];
+				 job.offset.push_back(p.offsetX);
+				 job.offset.push_back(p.offsetY);
+				 job.velocity.push_back(p.velocityX);
+				 job.velocity.push_back(p.velocityY);
+				 job.material.push_back(p.material);
+			 }
+			 return c;
+		};
+		const std::int32_t padded = _size + 2 * reach;
+		job.cells.reserve(static_cast<std::size_t>(jobs * padded * padded));
+		job.self.reserve(static_cast<std::size_t>(jobs * _size * _size));
+		for (const Chunk *chunk : chunks) {
+			const std::int32_t originX = chunk->chunkX << _shift;
+			const std::int32_t originY = chunk->chunkY << _shift;
+			for (std::int32_t py = -reach; py < _size + reach; ++py)
+				for (std::int32_t px = -reach; px < _size + reach; ++px) {
+					const std::int32_t gx = originX + px;
+					const std::int32_t gy = originY + py;
+					std::int32_t	   code = -1;
+					const bool inWorld =
+						!fixed || (gx >= 0 && gy >= 0 && gx < width && gy < height);
+					if (inWorld && px >= 0 && py >= 0 && px < _size && py < _size) {
+						code = chunk->cells[(py << _shift) | px];
+					} else if (inWorld) {
+						const Chunk *near = findChunk(gx >> _shift, gy >> _shift);
+						code = near != nullptr ? near->cells[local(gx, gy)] : -1;
+					} else {
+						const Target target = edges(gx, gy);
+						if (target.cell == Cell::Blocked)
+							code = -2;
+						else if (target.cell == Cell::Free) {
+							const Chunk *near =
+								findChunk(target.x >> _shift, target.y >> _shift);
+							code = near != nullptr ? near->cells[local(target.x, target.y)]
+												   : -1;
+						}
+					}
+					job.cells.push_back(code >= 0 ? slot(code) : code);
+				}
+			for (std::int32_t cell = 0; cell < _size * _size; ++cell) {
+				const std::int32_t index = chunk->cells[cell];
+				std::int32_t	   self = -1;
+				if (index >= 0) {
+					const Particle &p = _particles[static_cast<std::size_t>(index)];
+					if (t.fluid[p.material] && !(sleep && p.still >= sleepTicks))
+						self = slot(index);
+				}
+				job.self.push_back(self);
+			}
+		}
+		std::vector<float> out;
+		std::string		   reason;
+		gpuDone = _fluidEvaluator->forces(job, out, reason);
+		if (gpuDone) {
+			gpuForces.assign(_particles.size(), Force{});
+			for (std::size_t c = 0; c < original.size(); ++c)
+				gpuForces[static_cast<std::size_t>(original[c])] =
+					Force{out[2 * c], out[2 * c + 1]};
+			if (wantGpu) {
+				_compute.fluidsGpu = true;
+				_compute.fluidsReason = _computeModes.compareFluids
+											? "GPU (compare: CPU result kept)"
+											: "GPU";
+			}
+		} else if (wantGpu) {
+			_compute.fluidsReason = "CPU (GPU failed: " + reason + ")";
+		}
+	}
+	if (gpuDone && !_computeModes.compareFluids) {
+		_forces = std::move(gpuForces);
+		_compute.fluidsMs = std::chrono::duration<float, std::milli>(
+								std::chrono::steady_clock::now() - start)
+								.count();
+		return *this;
+	}
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads) if (jobs > 1)
 	for (long c = 0; c < jobs; ++c) {
 		const Chunk		   &chunk = *chunks[static_cast<std::size_t>(c)];
@@ -230,5 +377,31 @@ World &World::computeForces(const StepContext &context,
 			_forces[static_cast<std::size_t>(index)] = Force{fx, fy};
 		}
 	}
+	// Compare mode: the largest CPU/GPU difference relative to the RMS
+	// force, and the share of particles differing by more than 0.1% of it.
+	// The force law jumps at one cell (cohesion starts at full strength),
+	// so a neighbour within rounding of one cell may take the other branch
+	// on the GPU: a few isolated outliers are expected, a share isn't.
+	if (gpuDone && _computeModes.compareFluids) {
+		double					 rms = 0.0, worst = 0.0;
+		std::vector<double>		 gaps(_forces.size());
+		for (std::size_t i = 0; i < _forces.size(); ++i) {
+			rms += _forces[i].x * _forces[i].x + _forces[i].y * _forces[i].y;
+			const double dx = _forces[i].x - gpuForces[i].x;
+			const double dy = _forces[i].y - gpuForces[i].y;
+			gaps[i] = dx * dx + dy * dy;
+			worst = std::max(worst, gaps[i]);
+		}
+		rms = std::sqrt(rms / std::max<std::size_t>(1, _forces.size()));
+		std::size_t off = 0;
+		for (const double gap : gaps) off += rms > 0.0 && std::sqrt(gap) > 1e-3 * rms;
+		_compute.fluidsCompare =
+			rms > 0.0 ? static_cast<float>(std::sqrt(worst) / rms) : 0.0f;
+		_compute.fluidsMismatch =
+			awakeFluid > 0 ? static_cast<float>(off) / awakeFluid : 0.0f;
+	}
+	_compute.fluidsMs = std::chrono::duration<float, std::milli>(
+							std::chrono::steady_clock::now() - start)
+							.count();
 	return *this;
 }

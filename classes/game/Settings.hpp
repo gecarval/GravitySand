@@ -157,8 +157,10 @@ class Settings : public Object {
 		std::size_t scan = 0;
 		std::size_t reactions = 0;
 		std::size_t bodies = 0;
+		std::size_t fluids = 0;
 		bool		compareGravity = false;
 		bool		compareHeat = false;
+		bool		compareFluids = false;
 
 		Compute getGravityField() const noexcept;
 		Compute getGravityTree() const noexcept;
@@ -166,6 +168,7 @@ class Settings : public Object {
 		Compute getScan() const noexcept;
 		Compute getReactions() const noexcept;
 		Compute getBodies() const noexcept;
+		Compute getFluids() const noexcept;
 	};
 
 	struct Debug {

@@ -47,6 +47,10 @@ Settings::Compute Settings::ComputeModes::getGravityTree() const noexcept {
 	return static_cast<Compute>(gravityTree);
 }
 
+Settings::Compute Settings::ComputeModes::getFluids() const noexcept {
+	return static_cast<Compute>(fluids);
+}
+
 Settings::Compute Settings::ComputeModes::getHeat() const noexcept {
 	return static_cast<Compute>(heat);
 }
@@ -265,11 +269,16 @@ Settings::Settings() {
 		   compute.reactions, paths);
 	choice(computeSection, "bodies", "Body motion (no GPU path yet)",
 		   compute.bodies, paths);
+	choice(computeSection, "fluids", "Fluid forces (Forces model)",
+		   compute.fluids, paths);
 	toggle(computeSection, "compareGravity",
 		   "Compare gravity on CPU and GPU every tick (slow)",
 		   compute.compareGravity);
 	toggle(computeSection, "compareHeat",
 		   "Compare heat on CPU and GPU every tick (slow)", compute.compareHeat);
+	toggle(computeSection, "compareFluids",
+		   "Compare fluid forces on CPU and GPU every tick (slow)",
+		   compute.compareFluids);
 
 	Section &debugSection = addSection("debug", "Debug");
 	toggle(debugSection, "overlay", "Debug overlay (F3)", debug.overlay);

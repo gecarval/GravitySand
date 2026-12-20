@@ -27,6 +27,7 @@ using Loader = Proc (*)(const char *name);
 	X(PFNGLUSEPROGRAMPROC, UseProgram)                                         \
 	X(PFNGLGETUNIFORMLOCATIONPROC, GetUniformLocation)                         \
 	X(PFNGLUNIFORM1UIPROC, Uniform1ui)                                         \
+	X(PFNGLUNIFORM1IPROC, Uniform1i)                                           \
 	X(PFNGLUNIFORM2UIPROC, Uniform2ui)                                         \
 	X(PFNGLUNIFORM1FPROC, Uniform1f)                                           \
 	X(PFNGLUNIFORM2FPROC, Uniform2f)                                           \

@@ -190,6 +190,16 @@ std::vector<std::string> Hud::computeLines(const Frame &frame) const {
 	if (modes.compareHeat)
 		heat += TextFormat(", CPU/GPU max diff %.3f C", status.heatCompare);
 	lines.push_back(heat);
+	if (frame.settings.fluids.getModel() == Settings::FluidModel::Forces) {
+		std::string fluids =
+			TextFormat("Fluid forces: %s, %zu particles in %.2f ms",
+					   status.fluidsReason.c_str(), status.fluidsParticles,
+					   status.fluidsMs);
+		if (modes.compareFluids)
+			fluids += TextFormat(", CPU/GPU max diff %.4f of RMS",
+								 status.fluidsCompare);
+		lines.push_back(fluids);
+	}
 	lines.push_back(TextFormat("Scan: %s, %.2f ms", status.scanReason.c_str(),
 							   timings.scan));
 	lines.push_back(TextFormat("Reactions: %s, %.2f ms",

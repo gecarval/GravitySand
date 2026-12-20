@@ -44,6 +44,10 @@ App::App(raylib::Window &window)
 		if (!_gpuHeat->isReady())
 			_notes.push(Notifications::Level::Warning,
 						"GPU heat unavailable: " + _gpuHeat->getError());
+		_gpuFluids = std::make_unique<GpuFluids>();
+		if (!_gpuFluids->isReady())
+			_notes.push(Notifications::Level::Warning,
+						"GPU fluid forces unavailable: " + _gpuFluids->getError());
 	}
 	buildWorldMenu();
 	loadMaterials();
@@ -222,6 +226,8 @@ App &App::startWorld() {
 	if (_gpu && _gpu->isReady()) _world->setFieldEvaluator(_gpu.get());
 	if (_gpuHeat && _gpuHeat->isReady())
 		_world->setHeatEvaluator(_gpuHeat.get());
+	if (_gpuFluids && _gpuFluids->isReady())
+		_world->setFluidEvaluator(_gpuFluids.get());
 	_clock.reset();
 	_clock.setPaused(false);
 	_camera.fitTo(_world->getStartArea());
@@ -360,6 +366,8 @@ App &App::loadWorld(const std::string &path) {
 	if (_gpu && _gpu->isReady()) _world->setFieldEvaluator(_gpu.get());
 	if (_gpuHeat && _gpuHeat->isReady())
 		_world->setHeatEvaluator(_gpuHeat.get());
+	if (_gpuFluids && _gpuFluids->isReady())
+		_world->setFluidEvaluator(_gpuFluids.get());
 	const World::RestoreResult result = _world->restore(saved);
 	for (const std::string &name : result.missingMaterials)
 		_notes.push(Notifications::Level::Warning,

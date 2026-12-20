@@ -6,6 +6,7 @@
 #include "ContextMenu.hpp"
 #include "Focus.hpp"
 #include "GpuGravity.hpp"
+#include "GpuFluids.hpp"
 #include "GpuHeat.hpp"
 #include "Hud.hpp"
 #include "MaterialPalette.hpp"
@@ -40,6 +41,7 @@ class App : public Object {
 	std::unique_ptr<World> _world;
 	std::unique_ptr<GpuGravity> _gpu;
 	std::unique_ptr<GpuHeat>	_gpuHeat;
+	std::unique_ptr<GpuFluids>	_gpuFluids;
 	std::unique_ptr<SettingsPanel> _panel;
 	MainMenu			   _mainMenu;
 	PauseMenu			   _pauseMenu;

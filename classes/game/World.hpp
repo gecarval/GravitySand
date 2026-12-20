@@ -4,6 +4,7 @@
 #include "Chunk.hpp"
 #include "GravityField.hpp"
 #include "HeatEvaluator.hpp"
+#include "FluidEvaluator.hpp"
 #include "Substance.hpp"
 #include "MaterialRegistry.hpp"
 #include "Object.hpp"
@@ -105,6 +106,12 @@ class World : public Object {
 		std::size_t heatParticles = 0;
 		float		heatMs = 0.0f;
 		float		heatCompare = 0.0f;
+		bool		fluidsGpu = false;
+		std::string fluidsReason = "CPU";
+		std::size_t fluidsParticles = 0;
+		float		fluidsMs = 0.0f;
+		float		fluidsCompare = 0.0f;
+		float		fluidsMismatch = 0.0f; // share differing > 0.1% of RMS
 		std::string treeReason = "CPU";
 		std::string scanReason = "CPU";
 		std::string reactionsReason = "CPU";
@@ -203,6 +210,7 @@ class World : public Object {
 	Timings												_timings;
 	FieldEvaluator									   *_evaluator;
 	HeatEvaluator									   *_heatEvaluator;
+	FluidEvaluator									   *_fluidEvaluator = nullptr;
 	ComputeStatus										_compute;
 	Settings::ComputeModes								_computeModes;
 	bool												_gpuTree;
@@ -291,6 +299,7 @@ class World : public Object {
 	static constexpr float		 _directionSlack = 7.5f;
 	static constexpr std::size_t _gpuMinSamples = 2048;
 	static constexpr std::size_t _gpuMinMasses = 16384;
+	static constexpr std::size_t _gpuMinFluid = 4096;
 	static constexpr std::size_t _maxUndo = 32;
 	static constexpr std::size_t _maxUndoParticles = 4000000;
 	static constexpr std::size_t _historyLength = 600;
@@ -517,6 +526,7 @@ class World : public Object {
 	World				   &solvePressureOnly(float dt, const Settings &settings);
 	World				   &setFieldEvaluator(FieldEvaluator *evaluator) noexcept;
 	World				   &setHeatEvaluator(HeatEvaluator *evaluator) noexcept;
+	World				   &setFluidEvaluator(FluidEvaluator *evaluator) noexcept;
 	const ComputeStatus	   &getComputeStatus() const noexcept;
 	const std::vector<Body> &getBodies() const noexcept;
 	const Body			   *bodyOf(const Particle &particle) const noexcept;

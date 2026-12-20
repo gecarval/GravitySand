@@ -1411,7 +1411,7 @@ mixing 0.439 at 40 s (rules 0.223), plume up to row 8 (rules 35).
 - The planet shell sits ~8 cells higher than the rules put it.
 
 
-## M13: GPU liquids and gases
+## M13: GPU liquids and gases (in progress)
 
 Carried over from M11: the pressure step costs 9.5 ms at 100k liquid
 cells on 4 threads (budget ~2 ms); moving it to the GPU like `GpuHeat` is
@@ -1433,6 +1433,33 @@ Tasks
 - [ ] Plugs into M7's `compute.liquids` / `compute.gases` switches:
       compare mode, fallback reasons, Auto threshold from `make bench`,
       `make gputest` CPU vs GPU checks.
+
+**Stage 1 done (2026-12-20): the force pass on the GPU.**
+- `FluidEvaluator` (no GL in World) and `GpuFluids`: World packs each
+  awake chunk with a border of `reach` cells already resolved through the
+  edge rules (walls, Void, wrap), a per-cell "compute this particle"
+  array, compact particle arrays and the material / pair tables; one GPU
+  thread per cell runs the same loop and force law as the CPU, and only
+  the forces come back.
+- Compute switch "Fluid forces" (Auto / CPU / GPU) with compare mode;
+  status in the HUD; Auto uses the GPU from 4,096 awake fluid particles.
+- `make gputest`, both shader paths (430 and 330): walls and oil/sand/gas
+  worlds agree to 2e-6 of the RMS force; a wrap world with partial chunks
+  has 1 particle in ~20k differing, a neighbour within rounding of one
+  cell taking the other side of the force law's step (cohesion starts at
+  full strength at one cell) under the GPU's fused multiply-adds. The test
+  checks the share of differing particles (< 0.1%).
+- `./bench forces` (packing and readback included):
+
+| Water particles | CPU 1 thread | CPU 4 threads | GPU |
+|---:|---:|---:|---:|
+| 10k | 3.9 ms | 1.7 ms | 0.84 ms |
+| 100k | 38.5 ms | 14.0 ms | 4.9 ms |
+| 1M | 397 ms | 117 ms | 63 ms |
+
+Next, stage 2: the pressure solve on the GPU (prediction, iterations and
+correction kept on the GPU, only velocities read back).
+
 
 ## M14: UI, files and docs
 
