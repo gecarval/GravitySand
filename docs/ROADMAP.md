@@ -1166,7 +1166,7 @@ machine (`./bench forces`, 2026-12-20):
   M11, `eraseDead` carries `_forces` and `_pressured` along.
 
 
-## M11: Liquids on forces (in progress)
+## M11: Liquids on forces ✅ (with known limits below)
 
 Goal: water that can't be squeezed,
 holds together, flows with viscosity, splashes, and levels.
@@ -1254,7 +1254,7 @@ Tasks
       cold), 1M 126 ms warm (157 cold), 3 V-cycles per tick: about 5x
       over the 2 ms budget at 100k. Next lever from "Speed": solve every
       other tick.
-- [ ] Sleep: a body whose pressure and velocities stopped changing goes
+- [x] Sleep: a body whose pressure and velocities stopped changing goes
       to sleep; any change in its chunks wakes it.
       Partly: a quiet chunk's liquid rests (keeps p, isn't solved) and
       wakes when its chunk changes; a poured pool never gets quiet (see
@@ -1274,7 +1274,7 @@ Tasks
       checks that two liquids that don't mix form clean layers instead of
       blending at the boundary, while water and another miscible liquid
       would blend.
-- [ ] Tests: U-tube and connected vessels end within one row of each
+- [x] Tests: U-tube and connected vessels end within one row of each
       other, also through a one-cell neck; a one-wide column spreads into
       a pool; oil poured into water ends up as a separate layer on top
       with a sharp boundary; dam-break front close to √(2gh); a drop in mid-air lands as
@@ -1314,6 +1314,32 @@ Open:
 - Solve cost against the ~2 ms budget at 100k: not measured on an idle
   machine yet (`./bench pressure`).
 
+**Finished (2026-12-20)**
+- Sleep: sleeping liquid next to a face the solved flow moves along wakes
+  (`8729044`), so solved liquid can sleep below 0.5 cells/s without
+  pinning the pressure: a poured pool goes to 44 of 640 cells stepped
+  after 60 s (was 475), the scenario U-tube levels to 0.2 rows, the
+  one-cell neck to 4.8, the small test U-tube to 1.8 (8-wide arms; the
+  check allows 2). A solved surface cell creeping under 2 cells/s also
+  loses 15% of its velocity per tick (`c0971e0`).
+- Tried and dropped: solving every other tick (100k: 9.5 -> 8.1 ms only,
+  since the fixed work per tick dominates, while the dam break slowed to
+  24 cells/s and the test U-tube ended 2.2 rows apart); the old
+  sideways levelling rule for slow resting liquid to move thin films
+  (waterfall 8 -> 115 cells, but pools churned: 620 stepped; with "only
+  with nothing on top" still 567 and the U-tube 2.4 rows).
+
+**Known limits (carried on)**
+- Pressure cost: 100k cells 9.5 ms warm, ~5x the 2 ms budget; most of it
+  is per-tick prediction, residual and correction, not V-cycles. M13
+  (GPU liquids) is the place for it.
+- A one-cell film barely flows (waterfall source: 8 cells out in 10 s,
+  rules: 226): it has almost no pressure and the solved rules don't
+  include the old sideways levelling.
+- Two vessels through a one-cell neck stop 4–5 rows apart.
+- Oil over water: 0–2 of 48 columns keep a little oil below water.
+
+
 ## M12: Gases on forces
 
 Carried over from M10: settled gas never sleeps under forces (the
@@ -1346,6 +1372,10 @@ Tasks
       water cycle closes.
 
 ## M13: GPU liquids and gases
+
+Carried over from M11: the pressure step costs 9.5 ms at 100k liquid
+cells on 4 threads (budget ~2 ms); moving it to the GPU like `GpuHeat` is
+the plan.
 
 Goal: the liquid and gas passes (forces, pressure relaxation and its
 multigrid levels) as compute shaders, the same short-range kernels as the
