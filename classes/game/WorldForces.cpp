@@ -131,8 +131,11 @@ World &World::computeForces(const StepContext &context,
 			if (!t.fluid[a] || (sleep && self.still >= sleepTicks)) continue;
 			const std::int32_t lx = cell & _mask;
 			const std::int32_t ly = cell >> _shift;
-			const bool		   inside = lx >= reach && ly >= reach &&
-								  lx < _size - reach && ly < _size - reach;
+			const bool		   inside =
+				lx >= reach && ly >= reach && lx < _size - reach &&
+				ly < _size - reach &&
+				(!fixed || (self.x >= reach && self.y >= reach &&
+							self.x < width - reach && self.y < height - reach));
 			const float		   push = t.repulsion[a];
 			const float	  *cohesion = &t.cohesion[a * n];
 			const float	  *range = &t.range[a * n];
