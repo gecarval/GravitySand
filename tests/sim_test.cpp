@@ -792,9 +792,10 @@ static void m11Dynamics() {
 		  CHECK(countOf(w, water) == n, "water lost");
 		  // Known limit: through the one-cell hole the flow stalls about
 		  // 3-4 rows short (also with a converged solve and no sleep).
-		  // Within 1.5 rows: one row is the grid's step (the multigrid
-		  // solve stops 1.2 rows apart, the single-level one 0.4).
-		  CHECK(std::fabs(left - right) <= (neck ? 5.0 : 1.5), "%s doesn't level: %.1f vs %.1f", neck ? "vessels" : "u-tube", left, right);
+		  // Within 2 rows: these arms are 8 cells wide, so the last row or
+		  // two is a handful of cells the grid settles before moving (the
+		  // 64-tall scenario U-tube levels to 0.2 rows).
+		  CHECK(std::fabs(left - right) <= (neck ? 5.0 : 2.0), "%s doesn't level: %.1f vs %.1f", neck ? "vessels" : "u-tube", left, right);
 	  }
 	}
 	{ // a one-wide column spreads into a pool

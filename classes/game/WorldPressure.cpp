@@ -97,6 +97,9 @@ struct PressureWork {
 		std::vector<float>		  beta[4]; // face 1 / rho, 0 when closed
 		std::vector<std::uint8_t> solved;  // 1 under a solved particle
 		std::vector<Fixed>		  fixed;
+		// Unsolved liquid next to a face that now carries flow (x, y pairs):
+		// woken after the solve so it joins the next one.
+		std::vector<std::int32_t> wake;
 		std::vector<float>		  vx; // predicted velocity, with halo
 		std::vector<float>		  vy;
 		std::vector<float>		  rhs;
@@ -994,6 +997,19 @@ World &World::solvePressure(const StepContext &context,
 				const float push = 0.5f * dt * face.beta * *face.p;
 				(face.face < 2 ? ux : uy)[face.cell] += (face.face & 1) ? -push : push;
 			}
+			// Sleeping liquid isn't a wall: when the solved cell beside it
+			// moves along that face (toward it or away), it wakes, so a
+			// draining arm or a slow flow through a neck isn't pinned by
+			// pressure kept from before.
+			b.wake.clear();
+			for (const PressureWork::Fixed &face : b.fixed) {
+				const float along = (face.face < 2 ? ux : uy)[face.cell];
+				if (along * along < _solvedWakeSpeed * _solvedWakeSpeed) continue;
+				b.wake.push_back((chunk.chunkX << _shift) + (face.cell & _mask) +
+								 faceX[face.face]);
+				b.wake.push_back((chunk.chunkY << _shift) + (face.cell >> _shift) +
+								 faceY[face.face]);
+			}
 			for (std::int32_t cell = 0; cell < cellCount; ++cell) {
 				if (!b.solved[static_cast<std::size_t>(cell)]) continue;
 				float		vx = ux[cell];
@@ -1022,5 +1038,17 @@ World &World::solvePressure(const StepContext &context,
 		}
 	}
 	_pressureIterations = vcycles;
+	for (Block *block : solving)
+		for (std::size_t i = 0; i + 1 < block->wake.size(); i += 2) {
+			const Target target = edges(block->wake[i], block->wake[i + 1]);
+			if (target.cell != Cell::Free) continue;
+			Chunk *near = findChunk(target.x >> _shift, target.y >> _shift);
+			if (near == nullptr) continue;
+			const std::int32_t index = near->cells[local(target.x, target.y)];
+			if (index < 0) continue;
+			_particles[static_cast<std::size_t>(index)].still = 0;
+			near->awake = std::max(near->awake, _wakeTicks);
+			near->pressureRest = false;
+		}
 	return *this;
 }
